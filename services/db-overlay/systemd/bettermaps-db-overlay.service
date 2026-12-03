@@ -1,0 +1,17 @@
+# Starts the DB overlay at boot (user service). Install, see README "Dauerbetrieb".
+[Unit]
+Description=better-maps DB overlay (unofficial DB Navigator data)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Adjust the path to your checkout. Environment variables from scripts/common.sh can be set here.
+Environment=DBO_PORT=18500
+ExecStart=%h/Projects/better-maps/services/db-overlay/scripts/run.sh
+ExecStop=%h/Projects/better-maps/services/db-overlay/scripts/stop.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

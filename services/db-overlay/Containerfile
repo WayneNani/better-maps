@@ -1,0 +1,24 @@
+# DB overlay for better-maps: answers the app's questions about DB trains with data of the unofficial DB Navigator
+# endpoints (see README.md).
+#
+# Build:  podman build -t bettermaps-db-overlay -f Containerfile .
+# Run:    see compose.yaml and scripts/run.sh
+
+# --- build stage -------------------------------------------------------------------------------
+FROM docker.io/library/golang:1.24 AS build
+WORKDIR /src
+COPY go.mod ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/db-overlay ./cmd/db-overlay
+
+# --- runtime stage -----------------------------------------------------------------------------
+# distroless/static runs as an unprivileged user (uid 65532), contains no shell and has the CA certificates for
+# the HTTPS requests to DB. The time zone data is compiled into the binary.
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/db-overlay /usr/local/bin/db-overlay
+USER 65532:65532
+ENV DBO_LISTEN=:8080
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/db-overlay"]

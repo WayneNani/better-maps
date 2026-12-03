@@ -1,0 +1,39 @@
+# DB overlay for better-maps (departures and train runs from the unofficial DB Navigator endpoints).
+#
+# Normally driven by the scripts in scripts/ (they set the variables below). Direct use:
+#   export DBO_TOKENS_FILE=$HOME/.config/bettermaps-db-overlay/tokens
+#   podman-compose -p bettermaps-db-overlay up -d server
+#
+# Published on DBO_BIND:DBO_PORT (127.0.0.1 by default, put a TLS reverse proxy in front). The container needs
+# outgoing HTTPS to app.services-bahn.de and nothing else; it keeps no data on disk (caches are in memory).
+#
+# Rootless Podman: uid 0 in the container is your host user, which can read the token file (mode 600). ":z"
+# relabels the volume for SELinux.
+
+services:
+  server:
+    image: localhost/bettermaps-db-overlay:latest
+    build:
+      context: .
+      dockerfile: Containerfile
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    read_only: true
+    user: "0:0"
+    mem_limit: ${DBO_MEMORY:-128m}
+    memswap_limit: ${DBO_MEMORY:-128m}
+    cpus: 1
+    ports:
+      - "${DBO_BIND:-127.0.0.1}:${DBO_PORT:-18500}:8080"
+    environment:
+      DBO_LISTEN: ":8080"
+      DBO_TOKENS_FILE: /config/tokens/tokens
+      DBO_RATE_PER_MINUTE: ${DBO_RATE_PER_MINUTE:-120}
+      DBO_RATE_BURST: ${DBO_RATE_BURST:-60}
+      DBO_UPSTREAM_PER_MINUTE: ${DBO_UPSTREAM_PER_MINUTE:-30}
+      DBO_UPSTREAM_BURST: ${DBO_UPSTREAM_BURST:-10}
+      DBO_LOG_LEVEL: ${DBO_LOG_LEVEL:-info}
+    volumes:
+      # The directory, not the file: an editor replaces the file, a file bind mount would keep the old one.
+      - ${DBO_TOKENS_DIR:?set DBO_TOKENS_DIR}:/config/tokens:ro,z
