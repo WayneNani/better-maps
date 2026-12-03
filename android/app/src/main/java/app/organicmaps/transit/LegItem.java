@@ -93,6 +93,13 @@ public final class LegItem
   final List<String> mAlerts;
   @Nullable
   final String mAgency;
+  // Set by the factory for data of another source (unofficial DB realtime).
+  @Nullable
+  String mSource;
+  @Nullable
+  String mNote;
+  @Nullable
+  String mTransferWarning;
 
   LegItem(int index, @NonNull Type type, @Nullable LineBadge badge, @Nullable String direction,
           @NonNull String fromName, @NonNull String toName, @NonNull String departure,
@@ -246,5 +253,26 @@ public final class LegItem
   public String getAgency()
   {
     return mAgency;
+  }
+
+  /** E.g. "DB" if DB data changed this ride; null otherwise. */
+  @Nullable
+  public String getSource()
+  {
+    return mSource;
+  }
+
+  /** E.g. "Timetable changed: 06:00 instead of 05:45"; null otherwise. */
+  @Nullable
+  public String getNote()
+  {
+    return mNote;
+  }
+
+  /** E.g. "Connection missed according to DB" for the change to this ride; null if it works. */
+  @Nullable
+  public String getTransferWarning()
+  {
+    return mTransferWarning;
   }
 }

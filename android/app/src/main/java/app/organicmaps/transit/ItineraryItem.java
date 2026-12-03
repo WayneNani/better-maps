@@ -34,6 +34,10 @@ public final class ItineraryItem
   // Set once by the factory for a connection the user changed.
   @Nullable
   ChangeItem mChange;
+  // Set by the factory if DB data (unofficial DB realtime) changed the connection: a warning or "times by DB".
+  @Nullable
+  String mDbNote;
+  boolean mDbWarning;
 
   ItineraryItem(@NonNull String key, @NonNull String departure, @NonNull TransitFormatter.Delay departureDelay,
                 @NonNull String arrival, @NonNull TransitFormatter.Delay arrivalDelay, long arrivalDayOffset,
@@ -152,5 +156,18 @@ public final class ItineraryItem
   public ChangeItem getChange()
   {
     return mChange;
+  }
+
+  /** "Connection missed/at risk according to DB" or "Times according to DB"; null without DB data. */
+  @Nullable
+  public String getDbNote()
+  {
+    return mDbNote;
+  }
+
+  /** True if {@link #getDbNote()} is a warning about a change of trains. */
+  public boolean isDbWarning()
+  {
+    return mDbWarning;
   }
 }

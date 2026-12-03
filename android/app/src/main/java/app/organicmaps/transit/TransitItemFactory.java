@@ -67,7 +67,7 @@ public final class TransitItemFactory
     }
 
     final boolean transit = first != null;
-    return new ItineraryItem(
+    final ItineraryItem item = new ItineraryItem(
         key(itinerary), mFormatter.formatTime(itinerary.getStartTime(), startZone),
         transit ? mFormatter.delay(first.getDepartureDelaySeconds(), first.isRealTime())
                 : TransitFormatter.Delay.UNKNOWN,
@@ -77,6 +77,50 @@ public final class TransitItemFactory
         mFormatter.formatDuration(itinerary.getDurationSeconds()), mFormatter.formatTransfers(itinerary.getTransfers()),
         Collections.unmodifiableList(badges), boarding, itinerary.isCancelled(), !transit, itinerary.hasRealTime(),
         ItineraryTimeline.of(itinerary));
+    dbNote(item, itinerary);
+    return item;
+  }
+
+  /** The worst transfer warning of DB data, or "times according to DB" if DB changed a ride. */
+  private void dbNote(@NonNull ItineraryItem item, @NonNull TransitItinerary itinerary)
+  {
+    boolean db = false;
+    TransitLeg.TransferRisk worst = TransitLeg.TransferRisk.NONE;
+    for (TransitLeg leg : itinerary.getLegs())
+    {
+      db |= leg.getRealtimeSource() != null;
+      if (leg.getTransferRisk().ordinal() > worst.ordinal())
+        worst = leg.getTransferRisk();
+    }
+    if (worst != TransitLeg.TransferRisk.NONE)
+    {
+      item.mDbNote = transferWarning(worst);
+      item.mDbWarning = true;
+    }
+    else if (db)
+      item.mDbNote = mFormatter.getTexts().accordingToDb();
+  }
+
+  @Nullable
+  private String transferWarning(@NonNull TransitLeg.TransferRisk risk)
+  {
+    switch (risk)
+    {
+    case MISSED: return mFormatter.getTexts().transferMissed();
+    case AT_RISK: return mFormatter.getTexts().transferAtRisk();
+    default: return null;
+    }
+  }
+
+  /** "Timetable changed: 06:00 instead of 05:45" if another source moved the time, else null. */
+  @Nullable
+  private String timetableNote(@Nullable Instant time, @Nullable Instant feedTime, @Nullable String zone)
+  {
+    if (time == null || feedTime == null || time.equals(feedTime))
+      return null;
+    final String now = mFormatter.formatTime(time, zone);
+    final String before = mFormatter.formatTime(feedTime, zone);
+    return now.equals(before) ? null : mFormatter.getTexts().timetableChanged(now, before);
   }
 
   /** A connection the user may have changed: the changed one with what was changed. */
@@ -200,7 +244,7 @@ public final class TransitItemFactory
       summary = mFormatter.getTexts().walk(duration, meters != null ? mFormatter.getTexts().distance(meters) : "");
     }
 
-    return new LegItem(index, type, type == LegItem.Type.TRANSIT ? badge(leg) : null, leg.getDirection(),
+    final LegItem item = new LegItem(index, type, type == LegItem.Type.TRANSIT ? badge(leg) : null, leg.getDirection(),
                        mFormatter.placeName(from), mFormatter.placeName(to),
                        mFormatter.formatTime(leg.getStartTime(), from.getTimeZone()),
                        type == LegItem.Type.TRANSIT ? mFormatter.delay(leg.getDepartureDelaySeconds(), leg.isRealTime())
@@ -211,6 +255,16 @@ public final class TransitItemFactory
                        track(from.getTrack()), from.isTrackChanged(), track(to.getTrack()), to.isTrackChanged(),
                        summary, Collections.unmodifiableList(stops), expanded && !stops.isEmpty(), leg.isCancelled(),
                        leg.getAlerts(), leg.getAgencyName());
+    if (leg.getRealtimeSource() != null)
+    {
+      item.mSource = mFormatter.getTexts().dbSource();
+      String note = timetableNote(from.getScheduledDeparture(), from.getFeedScheduledDeparture(), from.getTimeZone());
+      if (note == null)
+        note = timetableNote(to.getScheduledArrival(), to.getFeedScheduledArrival(), to.getTimeZone());
+      item.mNote = note;
+    }
+    item.mTransferWarning = transferWarning(leg.getTransferRisk());
+    return item;
   }
 
   @NonNull
@@ -221,10 +275,16 @@ public final class TransitItemFactory
     final String scheduled = departure.getScheduledDirection();
     if (departure.isShortened() && direction != null && scheduled != null)
       direction = mFormatter.getTexts().shortenedDirection(direction, scheduled);
-    return new DepartureItem(badge(departure), direction, departure.isShortened(),
+    final DepartureItem item = new DepartureItem(badge(departure), direction, departure.isShortened(),
                              mFormatter.formatTime(departure.getDeparture(), place.getTimeZone()),
                              mFormatter.delay(departure.getDelaySeconds(), departure.isRealTime()),
                              track(place.getTrack()), place.isTrackChanged(), departure.isCancelled());
+    if (departure.getRealtimeSource() != null)
+    {
+      item.mSource = mFormatter.getTexts().dbSource();
+      item.mNote = timetableNote(place.getScheduledDeparture(), place.getFeedScheduledDeparture(), place.getTimeZone());
+    }
+    return item;
   }
 
   @Nullable

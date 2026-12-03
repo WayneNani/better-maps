@@ -118,5 +118,12 @@
       android:dialogMessage="@string/transit_pref_server_dialog"
       android:inputType="textUri"
       app:iconSpaceReserved="false" />
+
+    <Preference
+      android:key="db_overlay_screen"
+      android:title="@string/db_overlay_title"
+      android:fragment="app.organicmaps.settings.DbOverlaySettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
   </PreferenceCategory>
 </androidx.preference.PreferenceScreen>

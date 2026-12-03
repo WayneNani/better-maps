@@ -146,6 +146,29 @@
       android:textStyle="bold"
       android:visibility="gone" />
 
+    <!-- better-maps: the change to this ride does not work with DB data (unofficial DB realtime). -->
+    <com.google.android.material.textview.MaterialTextView
+      android:id="@+id/leg_transfer_warning"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/MwmTextAppearance.Body4"
+      android:textColor="@color/base_red"
+      android:textStyle="bold"
+      android:visibility="gone"
+      tools:text="Connection missed according to DB"
+      tools:visibility="visible" />
+
+    <!-- better-maps: "DB · Timetable changed: 06:00 instead of 05:45". -->
+    <com.google.android.material.textview.MaterialTextView
+      android:id="@+id/leg_db_note"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:textAppearance="@style/MwmTextAppearance.Body4"
+      android:textColor="?android:textColorSecondary"
+      android:visibility="gone"
+      tools:text="DB · Timetable changed: 06:00 instead of 05:45"
+      tools:visibility="visible" />
+
     <com.google.android.material.textview.MaterialTextView
       android:id="@+id/leg_alerts"
       android:layout_width="match_parent"

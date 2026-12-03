@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: DB-Echtzeitdaten aus den inoffiziellen Schnittstellen des DB Navigators (services/db-overlay). -->
+<resources>
+  <string name="db_overlay_title">DB-Echtzeit (inoffiziell)</string>
+  <string name="db_overlay_info">Korrigiert Zeiten, Gleise und Ausfälle von DB-Zügen (DB Fernverkehr, DB Regio, S-Bahn) mit Daten aus den Schnittstellen der DB-App, über deinen eigenen Server (services/db-overlay). Die DB kennt kurzfristige Fahrplanänderungen oft, bevor Transitous sie hat.\n\nDiese Schnittstellen sind inoffiziell und nicht für andere Apps gedacht: Die DB hat keine Erlaubnis gegeben, kann sie jederzeit ändern oder sperren, und die Funktion kann ohne Vorwarnung aufhören zu funktionieren. An deinen Server und von dort an die DB gehen nur die Haltestellen und Züge, die du ansiehst.</string>
+  <string name="db_overlay_enabled">DB-Echtzeit verwenden</string>
+  <string name="db_overlay_url">Server-Adresse</string>
+  <string name="db_overlay_url_hint">z. B. https://maps.example.org/db</string>
+  <string name="db_overlay_token">Zugangs-Token</string>
+  <string name="db_overlay_token_hint">Das Token dieses Geräts aus scripts/new-token.sh. Es wird nur an diese Server-Adresse gesendet. Leer lassen, um das gespeicherte Token zu behalten.</string>
+  <string name="db_overlay_needs_server">Bitte auch Server-Adresse und Zugangs-Token eintragen</string>
+  <string name="db_overlay_token_dropped">Das Zugangs-Token wurde entfernt, weil sich der Server geändert hat. Bitte neu eintragen.</string>
+  <string name="db_overlay_source">DB</string>
+  <string name="db_overlay_timetable_changed">Fahrplan geändert: %1$s statt %2$s</string>
+  <string name="db_overlay_transfer_at_risk">Anschluss gefährdet laut DB</string>
+  <string name="db_overlay_transfer_missed">Anschluss verpasst laut DB</string>
+  <string name="db_overlay_according_to_db">Zeiten laut DB</string>
+</resources>

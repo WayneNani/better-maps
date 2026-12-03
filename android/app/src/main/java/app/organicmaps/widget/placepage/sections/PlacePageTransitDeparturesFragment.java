@@ -49,7 +49,8 @@ public class PlacePageTransitDeparturesFragment
     final TransitServices services = TransitServices.get(requireContext());
     mPresenter = new TransitDeparturesPresenter(
         services.getRegistry(),
-        () -> services.getConsent().getState(), services.createItemFactory(requireContext()), Instant::now);
+        () -> services.getConsent().getState(), services.createItemFactory(requireContext()), Instant::now,
+        services.getDbOverlaySource());
     return inflater.inflate(R.layout.place_page_transit_departures_fragment, container, false);
   }
 
@@ -135,8 +136,11 @@ public class PlacePageTransitDeparturesFragment
       mList.addView(bindRow(inflater.inflate(R.layout.item_transit_departure, mList, false), item));
     UiUtils.showIf(!state.getItems().isEmpty(), mList);
 
-    final String updated =
+    String updated =
         state.getUpdatedAt() != null ? getString(R.string.transit_departures_updated, state.getUpdatedAt()) : null;
+    if (state.isDbUsed())
+      updated = updated == null ? getString(R.string.db_overlay_title)
+                                : updated + " · " + getString(R.string.db_overlay_title);
     TransitViews.bindAttribution(mFooter, updated, state.getProviderName(), state.getAttributionUrl());
   }
 
@@ -159,6 +163,8 @@ public class PlacePageTransitDeparturesFragment
     UiUtils.setTextAndHideIfEmpty(track, item.getTrack());
     if (item.isTrackChanged())
       track.setTextColor(TransitViews.lateColor(row.getContext()));
+    UiUtils.setTextAndHideIfEmpty(row.findViewById(R.id.departure_source), item.getSource());
+    UiUtils.setTextAndHideIfEmpty(row.findViewById(R.id.departure_note), item.getNote());
     return row;
   }
 }

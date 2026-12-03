@@ -4,6 +4,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.transit.TransitDeparture;
 import app.organicmaps.sdk.transit.TransitDepartures;
+import app.organicmaps.sdk.transit.db.DbOverlayService;
 import app.organicmaps.sdk.transit.provider.ProviderResult;
 import app.organicmaps.sdk.transit.provider.TransitDepartureProvider;
 import app.organicmaps.sdk.transit.provider.TransitProvider;
@@ -40,6 +41,10 @@ public final class TransitDeparturesPresenter
   private final TransitItemFactory mItems;
   @NonNull
   private final TransitConnectionsPresenter.Clock mClock;
+  @NonNull
+  private final DbOverlaySource mDbOverlay;
+  @Nullable
+  private DbOverlayService.Cancellable mOverlayCall;
 
   @Nullable
   private View mView;
@@ -54,10 +59,19 @@ public final class TransitDeparturesPresenter
   public TransitDeparturesPresenter(@NonNull TransitProviderRegistry registry, @NonNull ConsentSource consent,
                                     @NonNull TransitItemFactory items, @NonNull TransitConnectionsPresenter.Clock clock)
   {
+    this(registry, consent, items, clock, DbOverlaySource.NONE);
+  }
+
+  /** @param dbOverlay lays DB data (unofficial) over the DB trains among the departures, if available. */
+  public TransitDeparturesPresenter(@NonNull TransitProviderRegistry registry, @NonNull ConsentSource consent,
+                                    @NonNull TransitItemFactory items, @NonNull TransitConnectionsPresenter.Clock clock,
+                                    @NonNull DbOverlaySource dbOverlay)
+  {
     mRegistry = registry;
     mConsent = consent;
     mItems = items;
     mClock = clock;
+    mDbOverlay = dbOverlay;
   }
 
   public void attach(@NonNull View view)
@@ -102,6 +116,7 @@ public final class TransitDeparturesPresenter
   public void clear()
   {
     ++mGeneration;
+    cancelOverlay();
     mHasPlace = false;
     setState(DeparturesState.HIDDEN);
   }
@@ -115,6 +130,7 @@ public final class TransitDeparturesPresenter
   private void request(boolean refresh)
   {
     final int generation = ++mGeneration;
+    cancelOverlay();
     switch (mConsent.getState())
     {
     case UNDECIDED:
@@ -143,7 +159,7 @@ public final class TransitDeparturesPresenter
         refresh ? mRegistry.refreshDeparturesNear(mLat, mLon, LIMIT) : mRegistry.departuresNear(mLat, mLon, LIMIT);
     result.onSuccess(value -> {
       if (generation == mGeneration)
-        onLoaded(value);
+        onLoaded(generation, value);
     });
     result.onFailure(error -> {
       if (generation == mGeneration)
@@ -151,16 +167,36 @@ public final class TransitDeparturesPresenter
     });
   }
 
-  private void onLoaded(@NonNull ProviderResult<TransitDepartures> result)
+  private void onLoaded(int generation, @NonNull ProviderResult<TransitDepartures> result)
   {
-    final TransitDepartures departures = result.getValue();
+    show(result.getValue(), result.getProvider(), false);
+    final DbOverlayService db = mDbOverlay.get();
+    if (db != null)
+      mOverlayCall = db.departures(result.getValue(), overlaid -> {
+        if (generation == mGeneration)
+          show(overlaid, result.getProvider(), true);
+      });
+  }
+
+  private void cancelOverlay()
+  {
+    if (mOverlayCall != null)
+      mOverlayCall.cancel();
+    mOverlayCall = null;
+  }
+
+  private void show(@NonNull TransitDepartures departures, @Nullable TransitProvider provider, boolean db)
+  {
     final List<DepartureItem> items = new ArrayList<>();
     for (TransitDeparture departure : departures.getDepartures())
       items.add(mItems.departure(departure));
     final String stopName = departures.getStop().getName().isEmpty() ? null : departures.getStop().getName();
-    setState(new DeparturesState(items.isEmpty() ? DeparturesState.Status.EMPTY : DeparturesState.Status.CONTENT,
-                                 stopName, items, null, false, mItems.getFormatter().formatDeviceTime(mClock.now()),
-                                 providerName(result.getProvider()), attributionUrl(result.getProvider())));
+    final DeparturesState state =
+        new DeparturesState(items.isEmpty() ? DeparturesState.Status.EMPTY : DeparturesState.Status.CONTENT, stopName,
+                            items, null, false, mItems.getFormatter().formatDeviceTime(mClock.now()),
+                            providerName(provider), attributionUrl(provider));
+    state.mDbUsed = db;
+    setState(state);
   }
 
   private void onFailed(@NonNull Throwable error)

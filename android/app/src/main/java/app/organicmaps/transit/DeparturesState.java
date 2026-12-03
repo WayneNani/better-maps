@@ -39,6 +39,8 @@ public final class DeparturesState
   final String mProviderName;
   @Nullable
   final String mAttributionUrl;
+  // Some departures have DB data (unofficial DB realtime); set once by the presenter.
+  boolean mDbUsed;
 
   DeparturesState(@NonNull Status status, @Nullable String stopName, @NonNull List<DepartureItem> items,
                   @Nullable TransitError error, boolean refreshing, @Nullable String updatedAt,
@@ -102,5 +104,11 @@ public final class DeparturesState
   public String getAttributionUrl()
   {
     return mAttributionUrl;
+  }
+
+  /** True if DB data (unofficial DB realtime) changed some departures. */
+  public boolean isDbUsed()
+  {
+    return mDbUsed;
   }
 }
