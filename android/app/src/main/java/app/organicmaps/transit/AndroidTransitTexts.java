@@ -166,4 +166,39 @@ public final class AndroidTransitTexts implements TransitTexts
   {
     return mResources.getString(R.string.transit_direction_shortened, direction, scheduledDirection);
   }
+
+  @NonNull
+  @Override
+  public String dbSource()
+  {
+    return mResources.getString(R.string.db_overlay_source);
+  }
+
+  @NonNull
+  @Override
+  public String timetableChanged(@NonNull String time, @NonNull String feedTime)
+  {
+    return mResources.getString(R.string.db_overlay_timetable_changed, time, feedTime);
+  }
+
+  @NonNull
+  @Override
+  public String transferAtRisk()
+  {
+    return mResources.getString(R.string.db_overlay_transfer_at_risk);
+  }
+
+  @NonNull
+  @Override
+  public String transferMissed()
+  {
+    return mResources.getString(R.string.db_overlay_transfer_missed);
+  }
+
+  @NonNull
+  @Override
+  public String accordingToDb()
+  {
+    return mResources.getString(R.string.db_overlay_according_to_db);
+  }
 }

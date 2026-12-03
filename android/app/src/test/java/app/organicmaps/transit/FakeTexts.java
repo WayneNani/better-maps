@@ -145,4 +145,39 @@ class FakeTexts implements TransitTexts
   {
     return direction + " (instead of " + scheduledDirection + ")";
   }
+
+  @NonNull
+  @Override
+  public String dbSource()
+  {
+    return "DB";
+  }
+
+  @NonNull
+  @Override
+  public String timetableChanged(@NonNull String time, @NonNull String feedTime)
+  {
+    return "Timetable changed: " + time + " instead of " + feedTime;
+  }
+
+  @NonNull
+  @Override
+  public String transferAtRisk()
+  {
+    return "Connection at risk (DB)";
+  }
+
+  @NonNull
+  @Override
+  public String transferMissed()
+  {
+    return "Connection missed (DB)";
+  }
+
+  @NonNull
+  @Override
+  public String accordingToDb()
+  {
+    return "according to DB";
+  }
 }

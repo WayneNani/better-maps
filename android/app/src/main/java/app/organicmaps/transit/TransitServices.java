@@ -6,16 +6,20 @@ import android.net.Uri;
 import android.text.format.DateFormat;
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.content.ContextCompat;
 import app.organicmaps.BuildConfig;
 import app.organicmaps.sdk.transit.OnlineTransitService;
 import app.organicmaps.sdk.transit.TransitItinerary;
 import app.organicmaps.sdk.transit.TransitServiceConfig;
+import app.organicmaps.sdk.transit.db.DbOverlayClient;
+import app.organicmaps.sdk.transit.db.DbOverlayService;
 import app.organicmaps.sdk.transit.provider.TransitProvider;
 import app.organicmaps.sdk.transit.provider.TransitProviderRegistry;
 import app.organicmaps.sdk.transit.provider.TransitousProvider;
 import app.organicmaps.sdk.util.concurrency.Debouncer;
+import app.organicmaps.settings.DbOverlaySettings;
 import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -55,6 +59,13 @@ public final class TransitServices
   private OnlineTransitRouter mRouter;
   @NonNull
   private TransitConnectionsPresenter.RouteDisplay mRouteDisplay = new MapRouteDisplay();
+  // DB realtime (unofficial): the service for the configured server, rebuilt when the settings change.
+  @Nullable
+  private DbOverlayService mDbOverlay;
+  @NonNull
+  private String mDbOverlayConfig = "";
+  @Nullable
+  private DbOverlaySource mDbOverlayForTesting;
 
   private TransitServices(@NonNull Context context)
   {
@@ -115,6 +126,68 @@ public final class TransitServices
       mConnections.onOptionsChanged();
   }
 
+  /**
+   * The DB overlay (unofficial DB realtime data), null unless the user switched it on and entered a server and token.
+   * Like all online transit requests it needs the transit consent.
+   */
+  @MainThread
+  @Nullable
+  public DbOverlayService getDbOverlay()
+  {
+    if (mDbOverlayForTesting != null)
+      return mDbOverlayForTesting.get();
+    final DbOverlaySettings settings = DbOverlaySettings.get(mContext);
+    if (!settings.isActive() || !mConsent.isGranted())
+    {
+      mDbOverlay = null;
+      mDbOverlayConfig = "";
+      return null;
+    }
+    // The token is part of the identity of the service, but only held in memory.
+    final String config = settings.getUrl() + "\n" + settings.getToken();
+    if (mDbOverlay == null || !config.equals(mDbOverlayConfig))
+    {
+      try
+      {
+        final DbOverlayClient client =
+            new DbOverlayClient(settings.getUrl(), settings.getToken(), getUserAgent(), mMainExecutor);
+        mDbOverlay = new DbOverlayService(client, Instant::now);
+        mDbOverlayConfig = config;
+      }
+      catch (IllegalArgumentException e)
+      {
+        mDbOverlay = null;
+        mDbOverlayConfig = "";
+      }
+    }
+    return mDbOverlay;
+  }
+
+  /** The source for presenters: asks the settings before each use. */
+  @NonNull
+  public DbOverlaySource getDbOverlaySource()
+  {
+    return this::getDbOverlay;
+  }
+
+  /** Call after a DB overlay setting changed: the next request uses the new server (or none). */
+  @MainThread
+  public void onDbOverlaySettingsChanged()
+  {
+    mDbOverlay = null;
+    mDbOverlayConfig = "";
+    if (mConnections != null)
+      mConnections.onOptionsChanged();
+  }
+
+  /** Replaces the DB overlay, e.g. with one talking to a mock server in instrumented tests; null restores it. */
+  @VisibleForTesting
+  @MainThread
+  public void setDbOverlayForTesting(@Nullable DbOverlaySource source)
+  {
+    mDbOverlayForTesting = source;
+  }
+
   /** Call after the user agreed or declined. */
   @MainThread
   public void onConsentChanged()
@@ -163,6 +236,7 @@ public final class TransitServices
                                               mRouteDisplay.clear();
                                             }
                                           }, mSettings::getDefaultViewMode, mSavedConnections);
+      mConnections.setDbOverlay(getDbOverlaySource());
     }
     return mConnections;
   }

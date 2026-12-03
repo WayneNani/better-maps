@@ -253,6 +253,8 @@ final class LegsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     private final TextView mDirection;
     private final View mCancelled;
     private final TextView mAlerts;
+    private final TextView mTransferWarning;
+    private final TextView mDbNote;
     private final TextView mSummary;
     private final LinearLayout mStops;
     private final TextView mTo;
@@ -274,6 +276,8 @@ final class LegsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
       mDirection = view.findViewById(R.id.leg_direction);
       mCancelled = view.findViewById(R.id.leg_cancelled);
       mAlerts = view.findViewById(R.id.leg_alerts);
+      mTransferWarning = view.findViewById(R.id.leg_transfer_warning);
+      mDbNote = view.findViewById(R.id.leg_db_note);
       mSummary = view.findViewById(R.id.leg_summary);
       mStops = view.findViewById(R.id.leg_stops);
       mTo = view.findViewById(R.id.leg_to);
@@ -320,6 +324,10 @@ final class LegsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                           : null);
       UiUtils.showIf(leg.isCancelled(), mCancelled);
       UiUtils.setTextAndHideIfEmpty(mAlerts, leg.getAlerts().isEmpty() ? null : String.join("\n", leg.getAlerts()));
+      UiUtils.setTextAndHideIfEmpty(mTransferWarning, leg.getTransferWarning());
+      final String source = leg.getSource();
+      UiUtils.setTextAndHideIfEmpty(
+          mDbNote, source == null ? null : (leg.getNote() == null ? source : source + " · " + leg.getNote()));
 
       mSummary.setText(leg.getSummary());
       if (leg.hasStops())

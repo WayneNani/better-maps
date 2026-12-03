@@ -1,0 +1,53 @@
+[
+ {
+  "locationId": "A=1@O=Bahnhof, Siegburg@X=7203757@Y=50793548@U=81@L=393273@i=U×028007152@",
+  "locationType": "ST",
+  "name": "Bahnhof, Siegburg",
+  "coordinates": {
+   "latitude": 50.79355,
+   "longitude": 7.203757
+  },
+  "distance": 25,
+  "evaNr": "393273",
+  "products": [
+   "NAHVERKEHRSONSTIGEZUEGE"
+  ],
+  "stationId": "5840",
+  "weight": 24713
+ },
+ {
+  "locationId": "A=1@O=Siegburg/Bonn@X=7203029@Y=50793916@U=80@L=8005556@i=U×008015588@",
+  "locationType": "ST",
+  "name": "Siegburg/Bonn",
+  "coordinates": {
+   "latitude": 50.794052,
+   "longitude": 7.202616
+  },
+  "distance": 74,
+  "evaNr": "8005556",
+  "products": [
+   "HOCHGESCHWINDIGKEITSZUEGE",
+   "INTERREGIOUNDSCHNELLZUEGE",
+   "NAHVERKEHRSONSTIGEZUEGE",
+   "SBAHNEN"
+  ],
+  "stationId": "5840",
+  "weight": 26999
+ },
+ {
+  "locationId": "A=1@O=Bahnhof, Siegburg@X=7204809@Y=50793575@U=80@L=345041@i=U×028001019@",
+  "locationType": "ST",
+  "name": "Bahnhof, Siegburg",
+  "coordinates": {
+   "latitude": 50.793575,
+   "longitude": 7.204809
+  },
+  "distance": 99,
+  "evaNr": "345041",
+  "products": [
+   "NAHVERKEHRSONSTIGEZUEGE"
+  ],
+  "stationId": "5840",
+  "weight": 26999
+ }
+]

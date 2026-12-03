@@ -130,6 +130,16 @@
       app:iconSize="18dp" />
   </LinearLayout>
 
+  <!-- better-maps: DB data (unofficial DB realtime) changed this connection, e.g. "Connection missed according to DB". -->
+  <com.google.android.material.textview.MaterialTextView
+    android:id="@+id/db_note"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textAppearance="@style/MwmTextAppearance.Body4"
+    android:visibility="gone"
+    tools:text="Connection missed according to DB"
+    tools:visibility="visible" />
+
   <!-- The user chose another departure for a ride of this connection. -->
   <com.google.android.material.textview.MaterialTextView
     android:id="@+id/changed"

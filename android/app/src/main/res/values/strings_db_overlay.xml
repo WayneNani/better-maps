@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: DB realtime data from the unofficial DB Navigator interfaces (services/db-overlay). -->
+<resources>
+  <string name="db_overlay_title">DB realtime (unofficial)</string>
+  <string name="db_overlay_info">Corrects times, platforms and cancellations of DB trains (DB Fernverkehr, DB Regio, S-Bahn) with data from DB\'s own app interfaces, via your own server (services/db-overlay). DB often knows short-notice timetable changes that Transitous does not have yet.\n\nThese interfaces are unofficial and not meant for other apps: DB has not given permission, may change or block them at any time, and this may stop working without notice. Only the stops and trains you look at are sent to your server, and from there to DB.</string>
+  <string name="db_overlay_enabled">Use DB realtime</string>
+  <string name="db_overlay_url">Server address</string>
+  <string name="db_overlay_url_hint">e.g. https://maps.example.org/db</string>
+  <string name="db_overlay_token">Access token</string>
+  <string name="db_overlay_token_hint">The token of this device from scripts/new-token.sh. It is only sent to this server address. Leave empty to keep the stored token.</string>
+  <string name="db_overlay_needs_server">Enter the server address and the access token as well</string>
+  <string name="db_overlay_token_dropped">The access token was removed because the server changed. Enter it again.</string>
+  <!-- Small label next to times and platforms that DB changed. -->
+  <string name="db_overlay_source">DB</string>
+  <!-- %1$s: time according to DB, %2$s: time in the Transitous timetable. -->
+  <string name="db_overlay_timetable_changed">Timetable changed: %1$s instead of %2$s</string>
+  <string name="db_overlay_transfer_at_risk">Connection at risk according to DB</string>
+  <string name="db_overlay_transfer_missed">Connection missed according to DB</string>
+  <string name="db_overlay_according_to_db">Times according to DB</string>
+</resources>

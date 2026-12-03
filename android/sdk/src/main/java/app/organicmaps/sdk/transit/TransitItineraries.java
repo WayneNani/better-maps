@@ -82,6 +82,8 @@ public final class TransitItineraries
     copy.mAlerts = leg.mAlerts;
     copy.mEncodedPolyline = leg.mEncodedPolyline;
     copy.mPolylinePrecision = leg.mPolylinePrecision;
+    copy.mRealtimeSource = leg.mRealtimeSource;
+    copy.mTransferRisk = leg.mTransferRisk;
     return copy;
   }
 
@@ -101,6 +103,8 @@ public final class TransitItineraries
     copy.mTrack = place.mTrack;
     copy.mScheduledTrack = place.mScheduledTrack;
     copy.mCancelled = place.mCancelled;
+    copy.mFeedScheduledArrival = plus(place.mFeedScheduledArrival, shift);
+    copy.mFeedScheduledDeparture = plus(place.mFeedScheduledDeparture, shift);
     return copy;
   }
 

@@ -21,6 +21,7 @@ import app.organicmaps.transit.ItineraryItem;
 import app.organicmaps.transit.ItineraryTimeline;
 import app.organicmaps.transit.LineBadge;
 import app.organicmaps.transit.TransitConnectionsPresenter;
+import app.organicmaps.util.ThemeUtils;
 import app.organicmaps.util.UiUtils;
 import com.google.android.material.button.MaterialButton;
 import java.util.ArrayList;
@@ -156,6 +157,7 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     private final View mCancelled;
     private final MaterialButton mAlternativesButton;
     private final TextView mChanged;
+    private final TextView mDbNote;
     private final View mAlternatives;
     private final TextView mAlternativesTitle;
     private final View mAlternativesScroll;
@@ -183,6 +185,7 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
       mCancelled = view.findViewById(R.id.cancelled);
       mAlternativesButton = view.findViewById(R.id.alternatives_button);
       mChanged = view.findViewById(R.id.changed);
+      mDbNote = view.findViewById(R.id.db_note);
       mAlternatives = view.findViewById(R.id.alternatives);
       mAlternativesTitle = view.findViewById(R.id.alternatives_title);
       mAlternativesScroll = view.findViewById(R.id.alternatives_scroll);
@@ -326,6 +329,10 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
       else
         UiUtils.setTextAndHideIfEmpty(mDetails, item.getBoarding());
       UiUtils.showIf(item.isCancelled(), mCancelled);
+      UiUtils.setTextAndHideIfEmpty(mDbNote, item.getDbNote());
+      mDbNote.setTextColor(item.isDbWarning()
+                               ? TransitViews.lateColor(mDbNote.getContext())
+                               : ThemeUtils.getColor(mDbNote.getContext(), android.R.attr.textColorSecondary));
     }
   }
 }

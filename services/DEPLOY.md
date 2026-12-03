@@ -10,7 +10,8 @@ App ──HTTPS──► Cloudflare ──► Edge-Caddy (CrowdSec, AppSec) ─�
                                                                         │ /route    ► route-gateway   :18100 ► OSRM (intern)
                                                                         │ /imagery  ► imagery-gateway :18200 ► MapProxy ► Landes-WMS, EOX
                                                                         │ /indoor   ► indoor-gateway  :18300 (Daten im Speicher)
-                                                                        └ /traffic  ► traff-server    :18400 ► Autobahn-API, DATEX II
+                                                                        │ /traffic  ► traff-server    :18400 ► Autobahn-API, DATEX II
+                                                                        └ /db       ► db-overlay      :18500 ► DB Navigator (inoffiziell, optional)
 ```
 
 Alle Gateways lauschen nur auf `127.0.0.1` (veröffentlichter Port des Containers), TLS macht Caddy. Ein Name mit
@@ -26,10 +27,11 @@ eine Adresse mit Pfad (`https://maps.example.org/route`) funktioniert also unver
 | `imagery-proxy` | 18200 | `GET /v1/tiles/{z}/{x}/{y}.jpg`, `GET /v1/attribution` | MapProxy ≤ 768 MB, Gateway ≤ 192 MB | Kachel-Cache ≤ 1 GB, 30 Tage | kein Import; Cache verfällt selbst | `GET /healthz` → `ok` |
 | `indoor-server` | 18300 | `GET /v1/venues?bbox=…`, `GET /v1/venues/{id}` | Gateway ~12 MB | wenige MB; Extrakte nur während des Imports | wöchentlich, Import ~3 GB (Hessen+NRW gemessen), Deutschland ungemessen (Limit 4 GB) | `GET /healthz` → `ok` |
 | `traff-server` | 18400 | `POST /` (TraFF-XML, Alias `/traff`), `GET /status` (Zustand, mit Token) | ~50–100 MB (Limit 256 MB), alles im Speicher | keine | keiner, fragt die Quellen alle 5 min ab | `GET /healthz` → `ok` |
+| `db-overlay` (optional, **inoffizielle** DB-Schnittstellen, siehe `db-overlay/README.md`) | 18500 | `GET /v1/departures`, `GET /v1/trip`, `GET /v1/station`, `GET /v1/status` | ~10–20 MB (Limit 128 MB), Caches im Speicher | keine | keiner, fragt die DB nur auf Anfrage (≤ 30/min) | `GET /healthz` → `ok` |
 
 Ausgehend brauchen MapProxy (Landes-WMS, EOX), traff-server (Autobahn-API, DATEX-II-Feeds, Mobilithek mit
 Client-Zertifikat aus `/secrets`, siehe `traff-server/README.md`) und die Downloads der Importe (Geofabrik) HTTPS
-ins Internet. OSRM, die Import-Container und das Indoor-Gateway haben kein
+ins Internet, db-overlay HTTPS zu `app.services-bahn.de`. OSRM, die Import-Container und das Indoor-Gateway haben kein
 Netz nach außen.
 
 **Nicht betrieben:** `services/motis` (die App nutzt [Transitous](https://transitous.org)) und vorerst
@@ -45,6 +47,7 @@ Pro Dienst eine Adresse und ein Token (je Gerät, siehe unten). Mit dem öffentl
 | Kartendarstellung → **Luftbild-Server** | `https://maps.example.org/imagery` | Luftbild-Token |
 | Kartendarstellung → **Innenraumkarten-Server** | `https://maps.example.org/indoor` | Indoor-Token |
 | Verkehr → **Verkehrsdienst-URL** | `https://maps.example.org/traffic/` | Zugangs-Token (TraFF) |
+| Öffentlicher Verkehr → **DB-Echtzeit (inoffiziell)** | `https://maps.example.org/db` | DB-Overlay-Token |
 
 - `http://` nimmt die App nur für lokale Adressen an (Emulator, private IPv4, `.local`). Interne Namen wie
   `maps.internal` gehen nur mit `https://` und einem Zertifikat, dem das Handy vertraut: die App vertraut auch vom
@@ -123,6 +126,7 @@ Die App schickt bei der Nutzung:
 | Luftbild | die angesehenen Kacheln (`z/x/y` in der URL) und den Kartenausschnitt (`bbox` bei `/v1/attribution`) |
 | Indoor | den Kartenausschnitt ab Zoom 15 (`bbox` in der URL, auf 0,02° gerundet) und die geöffneten Gebäude (Id) |
 | TraFF | Filter-Rechtecke der Kartenregionen, für die die App Verkehr abonniert (MWM-Grenzen, grob) |
+| DB-Overlay | Namen und Koordinaten der angesehenen Haltestellen, Zugnummern und Zeiten der angesehenen Verbindungen (in der URL) |
 
 - **Cloudflare** terminiert TLS: Es sieht jede Anfrage im Klartext, also Ziele und Startpunkte der Routen, die
   angesehenen Kartenausschnitte, die IP-Adresse des Handys **und die Bearer-Tokens**. Das ist bei diesem Aufbau
@@ -135,7 +139,8 @@ Die App schickt bei der Nutzung:
 - **Gateways**: loggen nur Methode, Pfadklasse, Status, Dauer und das Label des Tokens, nie Koordinaten, bbox,
   Venue-Ids, Tokens oder IPs. OSRM mit `--verbosity WARNING`, MapProxy nur Fehler ohne Quell-URLs.
 - **Quellen**: Die Landes-WMS und EOX sehen die Kachelausschnitte, die nicht im Cache liegen (mit der IP des Servers,
-  nicht der des Handys). Autobahn-API, DATEX-Feeds und Geofabrik sehen nur den Server.
+  nicht der des Handys). Autobahn-API, DATEX-Feeds und Geofabrik sehen nur den Server. Die DB sieht beim
+  DB-Overlay die Stationen und Züge, die nicht im Cache liegen, mit der IP des Servers.
 
 **Alternative ohne Cloudflare: nur über VPN.** Der öffentliche Name wird intern (Split-DNS) auf den eigenen Caddy
 aufgelöst, der Site-Block lässt nur LAN/VPN zu, und das Handy erreicht ihn nur mit aktivem VPN. Dann sieht außer dem

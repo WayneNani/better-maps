@@ -19,6 +19,11 @@ public final class DepartureItem
   final boolean mTrackChanged;
   final boolean mCancelled;
   final boolean mDirectionChanged;
+  // Set by the factory: a label of the source that changed the data (e.g. "DB") and a timetable hint.
+  @Nullable
+  String mSource;
+  @Nullable
+  String mNote;
 
   DepartureItem(@NonNull LineBadge badge, @Nullable String direction, boolean directionChanged, @NonNull String time,
                 @NonNull TransitFormatter.Delay delay, @Nullable String track, boolean trackChanged, boolean cancelled)
@@ -78,5 +83,19 @@ public final class DepartureItem
   public boolean isCancelled()
   {
     return mCancelled;
+  }
+
+  /** E.g. "DB" if DB data (unofficial DB realtime) changed time, platform or cancellation; null otherwise. */
+  @Nullable
+  public String getSource()
+  {
+    return mSource;
+  }
+
+  /** E.g. "Timetable changed: 06:00 instead of 05:45"; null otherwise. */
+  @Nullable
+  public String getNote()
+  {
+    return mNote;
   }
 }

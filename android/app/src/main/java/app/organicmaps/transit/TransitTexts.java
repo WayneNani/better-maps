@@ -86,4 +86,24 @@ public interface TransitTexts
    */
   @NonNull
   String shortenedDirection(@NonNull String direction, @NonNull String scheduledDirection);
+
+  /** Short label of data from DB's own (unofficial) interfaces, e.g. "DB". */
+  @NonNull
+  String dbSource();
+
+  /** E.g. "Timetable changed: 06:00 instead of 05:45" (DB moved the train at short notice). */
+  @NonNull
+  String timetableChanged(@NonNull String time, @NonNull String feedTime);
+
+  /** E.g. "Connection at risk according to DB". */
+  @NonNull
+  String transferAtRisk();
+
+  /** E.g. "Connection missed according to DB". */
+  @NonNull
+  String transferMissed();
+
+  /** E.g. "Times according to DB", for a connection that DB data changed. */
+  @NonNull
+  String accordingToDb();
 }

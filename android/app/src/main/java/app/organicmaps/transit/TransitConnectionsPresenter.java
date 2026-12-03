@@ -8,6 +8,7 @@ import app.organicmaps.sdk.transit.TransitLocation;
 import app.organicmaps.sdk.transit.TransitPlace;
 import app.organicmaps.sdk.transit.TransitPlan;
 import app.organicmaps.sdk.transit.TransitRoutingOptions;
+import app.organicmaps.sdk.transit.db.DbOverlayService;
 import app.organicmaps.sdk.transit.provider.ProviderResult;
 import app.organicmaps.sdk.transit.provider.TransitPlanRequest;
 import app.organicmaps.sdk.transit.provider.TransitProvider;
@@ -152,6 +153,11 @@ public final class TransitConnectionsPresenter
   // View chosen by the user for the running search; null for the default from the settings.
   @Nullable
   private ConnectionsState.ViewMode mViewMode;
+  // DB realtime (unofficial): laid over the found connections when available.
+  @NonNull
+  private DbOverlaySource mDbOverlay = DbOverlaySource.NONE;
+  @NonNull
+  private final List<DbOverlayService.Cancellable> mOverlayCalls = new ArrayList<>();
 
   public TransitConnectionsPresenter(@NonNull TransitProviderRegistry registry, @NonNull OptionsSource options,
                                      @NonNull TransitItemFactory items, @NonNull Debouncer debouncer,
@@ -213,6 +219,12 @@ public final class TransitConnectionsPresenter
   public void setListener(@Nullable Listener listener)
   {
     mListener = listener;
+  }
+
+  /** Lays DB data over the found connections (if the source has a service). */
+  public void setDbOverlay(@NonNull DbOverlaySource source)
+  {
+    mDbOverlay = source;
   }
 
   /** Starts a new query between two places (debounced). The selected time is kept. */
@@ -392,6 +404,7 @@ public final class TransitConnectionsPresenter
           if (mSelected >= 0)
             mSelected += earlier.size();
           render();
+          overlay(earlier);
         })
         .onFailure(error -> {
           if (generation != mGeneration)
@@ -418,8 +431,10 @@ public final class TransitConnectionsPresenter
           mLoadingLater = false;
           final TransitPlan plan = result.getValue();
           mNextCursor = plan.getNextPageCursor();
-          mItineraries.addAll(newItineraries(plan.getItineraries()));
+          final List<TransitItinerary> later = newItineraries(plan.getItineraries());
+          mItineraries.addAll(later);
           render();
+          overlay(later);
         })
         .onFailure(error -> {
           if (generation != mGeneration)
@@ -676,6 +691,7 @@ public final class TransitConnectionsPresenter
     render();
     if (mListener != null)
       mListener.onQueryFinished(true);
+    overlay(plan.getItineraries());
   }
 
   private void onFirstPageFailed(int generation, @NonNull Throwable error)
@@ -691,6 +707,9 @@ public final class TransitConnectionsPresenter
 
   private void resetResults()
   {
+    for (DbOverlayService.Cancellable call : mOverlayCalls)
+      call.cancel();
+    mOverlayCalls.clear();
     mChoices.reset();
     mItineraries.clear();
     mDirect.clear();
@@ -701,6 +720,46 @@ public final class TransitConnectionsPresenter
     mPagingError = null;
     mSelected = -1;
     mExpandedLegs.clear();
+  }
+
+  /** Asks the DB overlay for the trains of new connections; results of an outdated query are dropped. */
+  private void overlay(@NonNull List<TransitItinerary> itineraries)
+  {
+    final DbOverlayService db = mDbOverlay.get();
+    if (db == null || itineraries.isEmpty())
+      return;
+    final int generation = mGeneration;
+    mOverlayCalls.add(db.itineraries(itineraries, (original, overlaid) -> {
+      if (generation == mGeneration)
+        replace(original, overlaid);
+    }));
+  }
+
+  /**
+   * Shows a connection with DB data instead of the found one. A connection the user is changing (open alternatives
+   * or a chosen other departure) keeps its data, its alternatives belong to it.
+   */
+  private void replace(@NonNull TransitItinerary original, @NonNull TransitItinerary overlaid)
+  {
+    final int index = indexOf(mItineraries, original);
+    if (index < 0)
+      return;
+    final String key = TransitItemFactory.key(original);
+    final LegChoices.Session session = mChoices.getSession();
+    if (mChoices.getChange(original) != null || (session != null && session.getKey().equals(key)))
+      return;
+    mItineraries.set(index, overlaid);
+    if (index == mSelected && mSaved == null)
+      display(mChoices.current(overlaid));
+    render();
+  }
+
+  private static int indexOf(@NonNull List<TransitItinerary> list, @NonNull TransitItinerary itinerary)
+  {
+    for (int i = 0; i < list.size(); ++i)
+      if (list.get(i) == itinerary)
+        return i;
+    return -1;
   }
 
   /** Transit connections in time order, followed by alternatives without transit (e.g. walking). */

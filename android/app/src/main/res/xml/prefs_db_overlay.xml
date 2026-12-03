@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: DB realtime (unofficial). Keys and values: app.organicmaps.settings.DbOverlaySettings. -->
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto">
+
+  <Preference
+    android:key="db_overlay_info"
+    android:persistent="false"
+    android:selectable="false"
+    android:summary="@string/db_overlay_info"
+    app:iconSpaceReserved="false"
+    app:singleLineTitle="false" />
+
+  <SwitchPreferenceCompat
+    android:key="db_overlay_enabled"
+    android:defaultValue="false"
+    android:title="@string/db_overlay_enabled"
+    android:widgetLayout="@layout/preference_switch"
+    app:iconSpaceReserved="false"
+    app:singleLineTitle="false" />
+
+  <EditTextPreference
+    android:key="db_overlay_url"
+    android:title="@string/db_overlay_url"
+    android:dialogMessage="@string/db_overlay_url_hint"
+    app:iconSpaceReserved="false"
+    app:singleLineTitle="false" />
+
+  <EditTextPreference
+    android:key="db_overlay_token"
+    android:persistent="false"
+    android:title="@string/db_overlay_token"
+    android:dialogMessage="@string/db_overlay_token_hint"
+    app:iconSpaceReserved="false"
+    app:singleLineTitle="false" />
+
+</androidx.preference.PreferenceScreen>
