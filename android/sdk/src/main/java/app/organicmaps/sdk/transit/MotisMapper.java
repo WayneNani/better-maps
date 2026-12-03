@@ -199,6 +199,7 @@ final class MotisMapper
     result.mRouteColor = emptyToNull(stopTime.getRouteColor());
     result.mRouteTextColor = emptyToNull(stopTime.getRouteTextColor());
     result.mTripId = emptyToNull(stopTime.getTripId());
+    result.mTripShortName = emptyToNull(stopTime.getTripShortName());
     result.mRealTime = Boolean.TRUE.equals(stopTime.getRealTime());
     result.mCancelled = Boolean.TRUE.equals(stopTime.getCancelled()) || Boolean.TRUE.equals(stopTime.getTripCancelled())
                      || result.mPlace.isCancelled();

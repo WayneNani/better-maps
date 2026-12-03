@@ -32,8 +32,26 @@ public final class TransitDeparture
   String mTripId;
   boolean mRealTime;
   boolean mCancelled;
+  @Nullable
+  String mTripShortName;
+  @Nullable
+  String mRealtimeSource;
 
   TransitDeparture() {}
+
+  /** Short name of the trip, for trains usually the train number, e.g. "523" or "10512". */
+  @Nullable
+  public String getTripShortName()
+  {
+    return mTripShortName;
+  }
+
+  /** The source of time, track or cancellation that replaced the feed's, e.g. "DB"; null for the feed's data. */
+  @Nullable
+  public String getRealtimeSource()
+  {
+    return mRealtimeSource;
+  }
 
   @NonNull
   public TransitMode getMode()

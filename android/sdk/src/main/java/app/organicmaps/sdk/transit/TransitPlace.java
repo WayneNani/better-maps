@@ -29,6 +29,11 @@ public final class TransitPlace
   @Nullable
   String mScheduledTrack;
   boolean mCancelled;
+  // The timetable of the feed (GTFS) where another source (e.g. DB) changed the scheduled time, else null.
+  @Nullable
+  Instant mFeedScheduledArrival;
+  @Nullable
+  Instant mFeedScheduledDeparture;
 
   TransitPlace() {}
 
@@ -130,6 +135,23 @@ public final class TransitPlace
   public boolean isCancelled()
   {
     return mCancelled;
+  }
+
+  /**
+   * The scheduled arrival of the feed (Transitous/GTFS) if another source changed the timetable (e.g. DB moved the
+   * train from 05:45 to 06:00 at short notice, see {@link TransitOverlays}); null if the timetable is unchanged.
+   */
+  @Nullable
+  public Instant getFeedScheduledArrival()
+  {
+    return mFeedScheduledArrival;
+  }
+
+  /** Like {@link #getFeedScheduledArrival()} for the departure. */
+  @Nullable
+  public Instant getFeedScheduledDeparture()
+  {
+    return mFeedScheduledDeparture;
   }
 
   @Nullable

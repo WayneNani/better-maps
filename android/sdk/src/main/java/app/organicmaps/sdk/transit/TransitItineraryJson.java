@@ -103,6 +103,9 @@ public final class TransitItineraryJson
     }
     putString(json, "polyline", leg.mEncodedPolyline);
     json.addProperty("polylinePrecision", leg.mPolylinePrecision);
+    putString(json, "realtimeSource", leg.mRealtimeSource);
+    if (leg.mTransferRisk != TransitLeg.TransferRisk.NONE)
+      json.addProperty("transferRisk", leg.mTransferRisk.name());
     return json;
   }
 
@@ -147,7 +150,19 @@ public final class TransitItineraryJson
     leg.mAlerts = Collections.unmodifiableList(alerts);
     leg.mEncodedPolyline = string(json, "polyline", null);
     leg.mPolylinePrecision = (int) longValue(json, "polylinePrecision", 6);
+    leg.mRealtimeSource = string(json, "realtimeSource", null);
+    leg.mTransferRisk = transferRisk(string(json, "transferRisk", null));
     return leg;
+  }
+
+  @NonNull
+  private static TransitLeg.TransferRisk transferRisk(@Nullable String value)
+  {
+    if (value != null)
+      for (TransitLeg.TransferRisk risk : TransitLeg.TransferRisk.values())
+        if (risk.name().equals(value))
+          return risk;
+    return TransitLeg.TransferRisk.NONE;
   }
 
   @NonNull
@@ -167,6 +182,8 @@ public final class TransitItineraryJson
     putString(json, "scheduledTrack", place.mScheduledTrack);
     if (place.mCancelled)
       json.addProperty("cancelled", true);
+    putInstant(json, "feedScheduledArrival", place.mFeedScheduledArrival);
+    putInstant(json, "feedScheduledDeparture", place.mFeedScheduledDeparture);
     return json;
   }
 
@@ -188,6 +205,8 @@ public final class TransitItineraryJson
     place.mTrack = string(json, "track", null);
     place.mScheduledTrack = string(json, "scheduledTrack", null);
     place.mCancelled = bool(json, "cancelled");
+    place.mFeedScheduledArrival = instant(json, "feedScheduledArrival");
+    place.mFeedScheduledDeparture = instant(json, "feedScheduledDeparture");
     return place;
   }
 

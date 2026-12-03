@@ -49,6 +49,35 @@ public class TransitItineraryJsonTest
     }
   }
 
+  /** A connection with DB data (unofficial DB realtime) keeps its source, feed timetable and transfer risk. */
+  @Test
+  public void overlayDataSurvivesARoundTrip() throws IOException
+  {
+    final TransitPlan plan = MotisMapper.toPlan(Plan200Response.fromJson(Fixtures.read("plan_regional.json")));
+    final TransitItinerary original = plan.getItineraries().get(0);
+    int ride = 0;
+    while (!original.getLegs().get(ride).isTransit())
+      ++ride;
+    final TransitLeg leg = original.getLegs().get(ride);
+    final java.time.Instant later = leg.getFrom().getScheduledDeparture().plusSeconds(900);
+    final TransitLeg overlaid = TransitOverlays.withTransferRisk(
+        TransitOverlays.leg(leg, new TransitOverlays.StopUpdate(null, null, later, later.plusSeconds(120), "7", null, false),
+                            null, Collections.emptyList(), false, Collections.singletonList("Bauarbeiten"), "DB"),
+        TransitLeg.TransferRisk.AT_RISK, "DB");
+    final java.util.List<TransitLeg> legs = new java.util.ArrayList<>(original.getLegs());
+    legs.set(ride, overlaid);
+    final TransitItinerary copy = roundTrip(TransitOverlays.itinerary(original, legs));
+    final TransitLeg back = copy.getLegs().get(ride);
+    assertEquals("DB", back.getRealtimeSource());
+    assertEquals(TransitLeg.TransferRisk.AT_RISK, back.getTransferRisk());
+    assertEquals(leg.getFrom().getScheduledDeparture(), back.getFrom().getFeedScheduledDeparture());
+    assertEquals(later, back.getFrom().getScheduledDeparture());
+    assertEquals(later.plusSeconds(120), back.getStartTime());
+    assertEquals("7", back.getFrom().getTrack());
+    assertTrue(back.getAlerts().contains("Bauarbeiten"));
+    assertNull(copy.getLegs().get(ride == 0 ? 1 : 0).getRealtimeSource());
+  }
+
   @Test
   public void timesAreIsoStringsInUtc() throws IOException
   {

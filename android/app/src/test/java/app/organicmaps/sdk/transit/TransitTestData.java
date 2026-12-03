@@ -113,6 +113,26 @@ public final class TransitTestData
     return departure;
   }
 
+  /** Makes a built departure a train of an agency with trip id and trip short name (the train number in DELFI). */
+  @NonNull
+  public static TransitDeparture train(@NonNull TransitDeparture departure, @Nullable String agency,
+                                       @Nullable String tripShortName, @Nullable String tripId)
+  {
+    departure.mAgencyName = agency;
+    departure.mTripShortName = tripShortName;
+    departure.mTripId = tripId;
+    return departure;
+  }
+
+  /** Sets the stop of built departures (name and coordinates). */
+  @NonNull
+  public static TransitDepartures at(@NonNull TransitDepartures departures, double lat, double lon)
+  {
+    departures.mStop.mLat = lat;
+    departures.mStop.mLon = lon;
+    return departures;
+  }
+
   /** Sets the trip id of a built leg. */
   public static void tripId(@NonNull TransitLeg leg, @Nullable String tripId)
   {
@@ -277,6 +297,16 @@ public final class TransitTestData
     public LegBuilder cancelled()
     {
       mLeg.mCancelled = true;
+      return this;
+    }
+
+    /** A train of an agency: trip short name (the train number in DELFI) and MOTIS trip id. */
+    @NonNull
+    public LegBuilder train(@Nullable String agency, @Nullable String tripShortName, @Nullable String tripId)
+    {
+      mLeg.mAgencyName = agency;
+      mLeg.mTripShortName = tripShortName;
+      mLeg.mTripId = tripId;
       return this;
     }
 

@@ -60,6 +60,21 @@ public final class TransitLeg
   int mPolylinePrecision = 6;
   @Nullable
   private double[] mPolyline;
+  // Another source of times than the feed, e.g. "DB" (see TransitOverlays), null for the feed.
+  @Nullable
+  String mRealtimeSource;
+  @NonNull
+  TransferRisk mTransferRisk = TransferRisk.NONE;
+
+  /** Whether the change to this ride from the previous one still works with the times of another source. */
+  public enum TransferRisk
+  {
+    NONE,
+    /** Less time to change than planned, a few minutes at most. */
+    AT_RISK,
+    /** The previous ride arrives (plus the walk) after this one leaves, or this ride is cancelled at the stop. */
+    MISSED
+  }
 
   TransitLeg() {}
 
@@ -164,6 +179,13 @@ public final class TransitLeg
     return mDisplayName;
   }
 
+  /** Short name of the trip, for trains usually the train number, e.g. "523" or "10512". */
+  @Nullable
+  public String getTripShortName()
+  {
+    return mTripShortName;
+  }
+
   /** Best available line name: display name, route short name or trip short name. */
   @Nullable
   public String getLineName()
@@ -249,6 +271,23 @@ public final class TransitLeg
   public List<String> getAlerts()
   {
     return mAlerts;
+  }
+
+  /**
+   * The source of times, track or cancellation that replaced the feed's, e.g. "DB"; null if the data is the feed's
+   * (Transitous). Set only if the other source changed something.
+   */
+  @Nullable
+  public String getRealtimeSource()
+  {
+    return mRealtimeSource;
+  }
+
+  /** Whether the change from the previous ride to this one still works ({@link #getRealtimeSource()}). */
+  @NonNull
+  public TransferRisk getTransferRisk()
+  {
+    return mTransferRisk;
   }
 
   @Nullable
