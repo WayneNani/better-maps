@@ -1,0 +1,140 @@
+{
+ "kurztext": "ICE",
+ "mitteltext": "ICE 523",
+ "richtung": "Nürnberg Hbf",
+ "produktGattung": "ICE",
+ "verkehrsmittelNummer": "523",
+ "zugnummer": "523",
+ "reisetag": "2026-11-26",
+ "echtzeitNotizen": [],
+ "himNotizen": [
+  {
+   "ueberschrift": "Bauarbeiten",
+   "text": "Wegen Bauarbeiten geänderte Fahrzeiten zwischen Köln und Frankfurt."
+  }
+ ],
+ "echtzeitposition": {
+  "basisInformationen": {
+   "headerAdministration": {
+    "administrationId": "80",
+    "betreiberCode": "DB",
+    "betreiberName": "DB Fernverkehr AG"
+   }
+  }
+ },
+ "halte": [
+  {
+   "ort": {
+    "name": "Dortmund Hbf",
+    "evaNr": "8000080",
+    "locationId": "A=1@O=Dortmund Hbf@L=8000080@",
+    "position": {
+     "latitude": 51.51787,
+     "longitude": 7.459276
+    }
+   },
+   "gleis": "16",
+   "echtzeitNotizen": [],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "abgangsDatum": "2026-11-26T03:47:00+01:00",
+   "ezAbgangsDatum": "2026-11-26T03:47:00+01:00"
+  },
+  {
+   "ort": {
+    "name": "Köln Hbf",
+    "evaNr": "8000207",
+    "locationId": "A=1@O=Köln Hbf@L=8000207@",
+    "position": {
+     "latitude": 50.94282,
+     "longitude": 6.959197
+    }
+   },
+   "gleis": "5",
+   "echtzeitNotizen": [],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "ankunftsDatum": "2026-11-26T05:12:00+01:00",
+   "ezAnkunftsDatum": "2026-11-26T05:14:00+01:00",
+   "abgangsDatum": "2026-11-26T05:30:00+01:00",
+   "ezAbgangsDatum": "2026-11-26T05:32:00+01:00"
+  },
+  {
+   "ort": {
+    "name": "Köln/Bonn Flughafen",
+    "evaNr": "8003330",
+    "locationId": "A=1@O=Köln/Bonn Flughafen@L=8003330@",
+    "position": {
+     "latitude": 50.878968,
+     "longitude": 7.122224
+    }
+   },
+   "gleis": "Fern 1",
+   "echtzeitNotizen": [
+    {
+     "text": "Halt entfällt"
+    }
+   ],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "ankunftsDatum": "2026-11-26T05:45:00+01:00",
+   "abgangsDatum": "2026-11-26T05:46:00+01:00"
+  },
+  {
+   "ort": {
+    "name": "Siegburg/Bonn",
+    "evaNr": "8005556",
+    "locationId": "A=1@O=Siegburg/Bonn@L=8005556@",
+    "position": {
+     "latitude": 50.794052,
+     "longitude": 7.202616
+    }
+   },
+   "gleis": "1",
+   "echtzeitNotizen": [],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "ankunftsDatum": "2026-11-26T05:58:00+01:00",
+   "ezAnkunftsDatum": "2026-11-26T06:00:00+01:00",
+   "abgangsDatum": "2026-11-26T06:00:00+01:00",
+   "ezAbgangsDatum": "2026-11-26T06:02:00+01:00",
+   "ezGleis": "2"
+  },
+  {
+   "ort": {
+    "name": "Frankfurt(M) Flughafen Fernbf",
+    "evaNr": "8070003",
+    "locationId": "A=1@O=Frankfurt(M) Flughafen Fernbf@L=8070003@",
+    "position": {
+     "latitude": 50.052925,
+     "longitude": 8.569776
+    }
+   },
+   "gleis": "Fern 4",
+   "echtzeitNotizen": [],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "ankunftsDatum": "2026-11-26T06:41:00+01:00",
+   "ezAnkunftsDatum": "2026-11-26T06:43:00+01:00",
+   "abgangsDatum": "2026-11-26T06:43:00+01:00",
+   "ezAbgangsDatum": "2026-11-26T06:45:00+01:00"
+  },
+  {
+   "ort": {
+    "name": "Nürnberg Hbf",
+    "evaNr": "8000284",
+    "locationId": "A=1@O=Nürnberg Hbf@L=8000284@",
+    "position": {
+     "latitude": 49.445616,
+     "longitude": 11.082989
+    }
+   },
+   "gleis": "8",
+   "echtzeitNotizen": [],
+   "himNotizen": [],
+   "attributNotizen": [],
+   "ankunftsDatum": "2026-11-26T09:16:00+01:00",
+   "ezAnkunftsDatum": "2026-11-26T09:18:00+01:00"
+  }
+ ]
+}

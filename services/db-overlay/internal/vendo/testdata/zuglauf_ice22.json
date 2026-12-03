@@ -1,0 +1,273 @@
+{
+ "attributNotizen": [
+  {
+   "key": "CK",
+   "text": "Komfort Check-in possible (visit bahn.de/kci for more information)",
+   "priority": 200
+  },
+  {
+   "key": "FR",
+   "text": "Bicycles conveyed - subject to reservation",
+   "priority": 260
+  },
+  {
+   "key": "FB",
+   "text": "Number of bicycles conveyed limited",
+   "priority": 260
+  },
+  {
+   "key": "BR",
+   "text": "Bordrestaurant (Frankfurt(Main)Hbf - Köln Hbf)",
+   "priority": 450
+  },
+  {
+   "key": "OP",
+   "text": "DB Fernverkehr AG"
+  }
+ ],
+ "echtzeitNotizen": [],
+ "echtzeitPositionVorhanden": true,
+ "halte": [
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Frankfurt(Main)Hbf@X=8662833@Y=50106682@U=80@L=8000105@i=U×008011068@",
+    "name": "Frankfurt(Main)Hbf",
+    "evaNr": "8000105",
+    "position": {
+     "latitude": 50.106815,
+     "longitude": 8.663003
+    },
+    "stationId": "1866"
+   },
+   "abgangsDatum": "2026-12-03T21:42:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-03T21:42:00+01:00",
+   "ezGleis": "11",
+   "ezPlattform": "11",
+   "gleis": "6",
+   "himNotizen": [],
+   "plattform": "6",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Frankfurt(M) Flughafen Fernbf@X=8570181@Y=50053169@U=80@L=8070003@i=U×008061676@",
+    "name": "Frankfurt(M) Flughafen Fernbf",
+    "evaNr": "8070003",
+    "position": {
+     "latitude": 50.052925,
+     "longitude": 8.569776
+    },
+    "stationId": "7982"
+   },
+   "abgangsDatum": "2026-12-03T21:59:00+01:00",
+   "ankunftsDatum": "2026-12-03T21:56:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-03T21:59:00+01:00",
+   "ezAnkunftsDatum": "2026-12-03T21:56:00+01:00",
+   "gleis": "Fern 7",
+   "himNotizen": [],
+   "plattform": "Fern 7",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Mainz Hbf@X=8258723@Y=50001113@U=80@L=8000240@i=U×008019051@",
+    "name": "Mainz Hbf",
+    "evaNr": "8000240",
+    "position": {
+     "latitude": 50.00124,
+     "longitude": 8.258453
+    },
+    "stationId": "3898"
+   },
+   "abgangsDatum": "2026-12-03T22:19:00+01:00",
+   "ankunftsDatum": "2026-12-03T22:18:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-03T22:21:00+01:00",
+   "ezAnkunftsDatum": "2026-12-03T22:18:00+01:00",
+   "gleis": "3a/b",
+   "himNotizen": [],
+   "plattform": "3a/b",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Koblenz Hbf@X=7588343@Y=50350928@U=80@L=8000206@i=U×008019023@",
+    "name": "Koblenz Hbf",
+    "evaNr": "8000206",
+    "position": {
+     "latitude": 50.350777,
+     "longitude": 7.588343
+    },
+    "stationId": "3299"
+   },
+   "abgangsDatum": "2026-12-03T23:13:00+01:00",
+   "ankunftsDatum": "2026-12-03T23:11:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-03T23:13:00+01:00",
+   "ezAnkunftsDatum": "2026-12-03T23:11:00+01:00",
+   "gleis": "3",
+   "himNotizen": [],
+   "plattform": "3",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Bonn Hbf@X=7097136@Y=50732008@U=80@L=8000044@i=U×008015485@",
+    "name": "Bonn Hbf",
+    "evaNr": "8000044",
+    "position": {
+     "latitude": 50.731964,
+     "longitude": 7.096678
+    },
+    "stationId": "0767"
+   },
+   "abgangsDatum": "2026-12-03T23:44:00+01:00",
+   "ankunftsDatum": "2026-12-03T23:43:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-03T23:47:00+01:00",
+   "ezAnkunftsDatum": "2026-12-03T23:45:00+01:00",
+   "gleis": "1",
+   "himNotizen": [],
+   "plattform": "1",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Köln Hbf@X=6958730@Y=50943029@U=80@L=8000207@i=U×008015458@",
+    "name": "Köln Hbf",
+    "evaNr": "8000207",
+    "position": {
+     "latitude": 50.94282,
+     "longitude": 6.959197
+    },
+    "stationId": "3320"
+   },
+   "abgangsDatum": "2026-12-04T00:14:00+01:00",
+   "ankunftsDatum": "2026-12-04T00:06:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-04T00:14:00+01:00",
+   "ezAnkunftsDatum": "2026-12-04T00:07:00+01:00",
+   "gleis": "2 A-C",
+   "himNotizen": [],
+   "plattform": "2 A-C",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Düsseldorf Hbf@X=6794317@Y=51219960@U=80@L=8000085@i=U×008008094@",
+    "name": "Düsseldorf Hbf",
+    "evaNr": "8000085",
+    "position": {
+     "latitude": 51.219707,
+     "longitude": 6.794011
+    },
+    "stationId": "1401"
+   },
+   "abgangsDatum": "2026-12-04T00:36:00+01:00",
+   "ankunftsDatum": "2026-12-04T00:35:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAbgangsDatum": "2026-12-04T00:39:00+01:00",
+   "ezAnkunftsDatum": "2026-12-04T00:37:00+01:00",
+   "gleis": "17",
+   "himNotizen": [],
+   "plattform": "17",
+   "plattformTyp": "PL"
+  },
+  {
+   "istZusatzhalt": false,
+   "ort": {
+    "locationId": "A=1@O=Dortmund Hbf@X=7459294@Y=51517899@U=80@L=8000080@i=U×008010053@",
+    "name": "Dortmund Hbf",
+    "evaNr": "8000080",
+    "position": {
+     "latitude": 51.51787,
+     "longitude": 7.459276
+    },
+    "stationId": "1289"
+   },
+   "ankunftsDatum": "2026-12-04T01:28:00+01:00",
+   "attributNotizen": [],
+   "echtzeitNotizen": [],
+   "ezAnkunftsDatum": "2026-12-04T01:28:00+01:00",
+   "gleis": "8",
+   "himNotizen": [],
+   "plattform": "8",
+   "plattformTyp": "PL"
+  }
+ ],
+ "himNotizen": [],
+ "reisetag": "2026-12-03",
+ "echtzeitposition": {
+  "basisInformationen": {
+   "geplanteStartzeit": "2026-12-03T20:42:00Z",
+   "headerAdministration": {
+    "administrationId": "80",
+    "betreiberCode": "DB",
+    "betreiberName": "DB Fernverkehr AG"
+   },
+   "headerFahrtnummer": "22",
+   "start": {
+    "evaNummer": "8000105",
+    "name": "Frankfurt(Main)Hbf",
+    "ifopt": "de:06412:10"
+   },
+   "typ": "REGULAR",
+   "verkehrsmittelAmStart": {
+    "administration": {
+     "administrationId": "80",
+     "betreiberCode": "DB",
+     "betreiberName": "DB Fernverkehr AG"
+    },
+    "betrieblicheFahrtnummer": "22",
+    "fahrtBezeichnung": "ICE 22",
+    "fahrtnummer": 22,
+    "gattung": "ICE",
+    "gattungIntern": "ICE",
+    "typ": "HIGH_SPEED_TRAIN"
+   },
+   "ziel": {
+    "evaNummer": "8000080",
+    "name": "Dortmund Hbf",
+    "ifopt": "de:05913:131"
+   }
+  },
+  "fahrtId": "20261203-f2319ea1-744f-3479-8e2e-8a1fd4b55f82",
+  "administrationen": [
+   "80"
+  ],
+  "position": {
+   "latitude": 50.7323683333,
+   "letzteAktualisierung": "2026-12-03T22:45:08Z",
+   "longitude": 7.096081666699999,
+   "quelle": "SENSOR",
+   "geschwindigkeit": 2.98
+  }
+ },
+ "fahrplan": {
+  "regulaererFahrplan": "not every day",
+  "tageOhneFahrt": "3., 6. Dec 2026"
+ },
+ "kurztext": "ICE",
+ "mitteltext": "ICE 22",
+ "produktGattung": "ICE",
+ "produktGattungen": "ICE",
+ "richtung": "Dortmund Hbf",
+ "verkehrsmittelNummer": "22",
+ "zugnummer": "22"
+}

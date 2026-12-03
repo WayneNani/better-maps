@@ -1,0 +1,73 @@
+{
+ "bahnhofstafelAbfahrtPositionen": [
+  {
+   "abfrageOrt": {
+    "locationId": "A=1@O=Siegburg/Bonn ZOB@X=7204100@Y=50793300@U=80@L=8089999@",
+    "name": "Siegburg/Bonn ZOB",
+    "evaNr": "8089999"
+   },
+   "abgangsDatum": "2026-11-26T05:40:00+01:00",
+   "wagenreihung": false,
+   "echtzeitNotizen": [],
+   "kurztext": "Bus",
+   "mitteltext": "Bus SEV",
+   "produktGattung": "SONSTIGE",
+   "produktGattungen": "ERSATZVERKEHR",
+   "richtung": "Troisdorf",
+   "verkehrsmittelNummer": "88123",
+   "zuglaufId": "2|#VN#1#ST#1796235237#PI#0#ZI#553102#TA#2#DA#31226#1S#8089322#1T#2345#LS#8003330#LT#10015#PU#80#RT#1#CA#Bsv#ZE#RE6#ZB#Bus           RE6#PC#3#FR#8089322#FT#2345#TO#8003330#TT#10015#",
+   "zugnummer": "88123"
+  },
+  {
+   "abfrageOrt": {
+    "locationId": "A=1@O=Siegburg/Bonn@X=7203029@Y=50793916@U=80@L=8005556@i=U×008015588@",
+    "name": "Siegburg/Bonn",
+    "evaNr": "8005556",
+    "stationId": "5840"
+   },
+   "abgangsDatum": "2026-11-26T05:52:00+01:00",
+   "wagenreihung": true,
+   "echtzeitNotizen": [
+    {
+     "text": "Halt entfällt"
+    }
+   ],
+   "gleis": "4",
+   "kurztext": "S",
+   "mitteltext": "S19",
+   "plattform": "10 A-B",
+   "plattformTyp": "PL",
+   "produktGattung": "SBAHN",
+   "produktGattungen": "SBAHN",
+   "richtung": "Düren",
+   "verkehrsmittelNummer": "32011",
+   "zuglaufId": "2|#VN#1#ST#1796235237#PI#0#ZI#171142#TA#0#DA#31226#1S#8000084#1T#2303#LS#8000012#LT#10051#PU#80#RT#1#CA#DBS#ZE#S19#ZB#              S19#PC#4#FR#8000084#FT#2303#TO#8000012#TT#10051#",
+   "zugnummer": "32011"
+  },
+  {
+   "abfrageOrt": {
+    "locationId": "A=1@O=Siegburg/Bonn@X=7203029@Y=50793916@U=80@L=8005556@i=U×008015588@",
+    "name": "Siegburg/Bonn",
+    "evaNr": "8005556",
+    "stationId": "5840"
+   },
+   "abgangsDatum": "2026-11-26T06:00:00+01:00",
+   "ezAbgangsDatum": "2026-11-26T06:02:00+01:00",
+   "echtzeitNotizen": [
+    {
+     "text": "Abweichende Abfahrtszeit"
+    }
+   ],
+   "gleis": "1",
+   "ezGleis": "2",
+   "kurztext": "ICE",
+   "mitteltext": "ICE 523",
+   "produktGattung": "ICE",
+   "richtung": "Nürnberg Hbf",
+   "verkehrsmittelNummer": "523",
+   "zuglaufId": "2|#VN#1#ST#1796235237#PI#0#ZI#150523#TA#0#DA#261126#1S#8000080#1T#347#LS#8000284#LT#916#PU#80#RT#1#CA#ICE#ZE#523#ZB#ICE   523#PC#0#FR#8000080#FT#347#TO#8000284#TT#916#",
+   "zugnummer": "523",
+   "wagenreihung": true
+  }
+ ]
+}
