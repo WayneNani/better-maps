@@ -217,7 +217,7 @@ public final class DbOverlay
           risk = TransitLeg.TransferRisk.MISSED;
         else if (buffer < AT_RISK_SECONDS && buffer < planned)
           risk = TransitLeg.TransferRisk.AT_RISK;
-        legs.set(i, TransitOverlays.withTransferRisk(legs.get(i), risk, SOURCE));
+        legs.set(i, TransitOverlays.withTransferRisk(legs.get(i), risk));
       }
       previous = i;
     }

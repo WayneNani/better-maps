@@ -63,7 +63,7 @@ public class TransitItineraryJsonTest
     final TransitLeg overlaid = TransitOverlays.withTransferRisk(
         TransitOverlays.leg(leg, new TransitOverlays.StopUpdate(null, null, later, later.plusSeconds(120), "7", null, false),
                             null, Collections.emptyList(), false, Collections.singletonList("Bauarbeiten"), "DB"),
-        TransitLeg.TransferRisk.AT_RISK, "DB");
+        TransitLeg.TransferRisk.AT_RISK);
     final java.util.List<TransitLeg> legs = new java.util.ArrayList<>(original.getLegs());
     legs.set(ride, overlaid);
     final TransitItinerary copy = roundTrip(TransitOverlays.itinerary(original, legs));

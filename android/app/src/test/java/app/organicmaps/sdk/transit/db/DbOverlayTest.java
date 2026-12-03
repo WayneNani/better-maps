@@ -232,7 +232,7 @@ public class DbOverlayTest
     final TransitItinerary result = DbOverlay.apply(feed, trips);
     // The ICE arrives 06:00, the walk takes 3 min, the S19 left at 05:52.
     assertEquals(TransitLeg.TransferRisk.MISSED, result.getLegs().get(3).getTransferRisk());
-    assertEquals(DbOverlay.SOURCE, result.getLegs().get(3).getRealtimeSource());
+    assertNull(result.getLegs().get(3).getRealtimeSource());
     // The walk from the start moves with the later departure (05:32 instead of 05:15).
     assertEquals(at("05:29"), result.getLegs().get(0).getEndTime());
     assertEquals(at("05:22"), result.getStartTime());

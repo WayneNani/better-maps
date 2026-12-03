@@ -195,17 +195,17 @@ public final class TransitOverlays
     return copy;
   }
 
-  /** The leg with the given transfer risk (the same object if it has it already). */
+  /**
+   * The leg with the given transfer risk (the same object if it has it already). Its own data stays the feed's, so
+   * its source does not change.
+   */
   @NonNull
-  public static TransitLeg withTransferRisk(@NonNull TransitLeg leg, @NonNull TransitLeg.TransferRisk risk,
-                                            @Nullable String source)
+  public static TransitLeg withTransferRisk(@NonNull TransitLeg leg, @NonNull TransitLeg.TransferRisk risk)
   {
     if (leg.mTransferRisk == risk)
       return leg;
     final TransitLeg copy = copy(leg);
     copy.mTransferRisk = risk;
-    if (risk != TransitLeg.TransferRisk.NONE && copy.mRealtimeSource == null)
-      copy.mRealtimeSource = source;
     return copy;
   }
 

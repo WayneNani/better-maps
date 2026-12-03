@@ -42,8 +42,9 @@ Gute Abfahrts- und Verspätungszeiten sind unverzichtbar.
   Fahrradmitnahme (über die Parameter der MOTIS-`/plan`-API).
 - **Später:** Eigener MOTIS-Server mit gtfs.de-Fahrplänen, GTFS-RT-Echtzeit und OSM-Daten –
   gleiche API, in der App ändert sich nur die URL.
-- **Anbieter-Schicht in der App:** Inoffizielle DB-Schnittstelle optional für bessere Echtzeit,
-  direkt vom Gerät; bei Ausfall Rückfall auf Transitous.
+- **DB-Echtzeit (inoffiziell, optional):** Zeiten, Gleise und Ausfälle von DB-Zügen aus den
+  Schnittstellen des DB Navigators über den eigenen Server `services/db-overlay`, über die
+  Transitous-Daten gelegt; bei Ausfall oder Sperre Rückfall auf Transitous.
 
 ## 4. Stauinformationen aus dem Verkehrsfunk
 
