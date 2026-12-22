@@ -77,7 +77,7 @@ func DefaultConfig() Config {
 		RateBurst:             300,
 		UnauthorizedPerSecond: 5,
 		UnauthorizedBurst:     20,
-		MaxConcurrent:         4,
+		MaxConcurrent:         12,
 		QueueTimeout:          10 * time.Second,
 		UpstreamTimeout:       30 * time.Second,
 		ClientMaxAge:          7 * 24 * time.Hour,

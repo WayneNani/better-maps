@@ -120,13 +120,57 @@ std::vector<RasterTileKey> WantedTiles(m2::RectD const & rect, m2::PointD const 
   return {};
 }
 
+std::array<RasterTileKey, 4> Children(RasterTileKey const & k)
+{
+  return {RasterTileKey(k.m_z + 1, 2 * k.m_x, 2 * k.m_y), RasterTileKey(k.m_z + 1, 2 * k.m_x + 1, 2 * k.m_y),
+          RasterTileKey(k.m_z + 1, 2 * k.m_x, 2 * k.m_y + 1), RasterTileKey(k.m_z + 1, 2 * k.m_x + 1, 2 * k.m_y + 1)};
+}
+
+std::vector<RasterTileKey> CoarseTiles(std::vector<RasterTileKey> const & wanted, int levels, int maxFallbackLevels,
+                                       std::function<bool(RasterTileKey const &)> const & isLoaded)
+{
+  auto const hasSomethingToShow = [&](RasterTileKey const & k)
+  {
+    if (isLoaded(k))
+      return true;
+    for (int level = 1; level <= maxFallbackLevels; ++level)
+      if (auto const a = Ancestor(k, level); a && isLoaded(*a))
+        return true;
+    auto const children = Children(k);
+    return k.m_z < kMaxZoom && std::all_of(children.begin(), children.end(), isLoaded);
+  };
+
+  std::vector<RasterTileKey> result;
+  for (auto const & k : wanted)
+  {
+    auto const a = Ancestor(k, levels);
+    if (a && std::find(result.begin(), result.end(), *a) == result.end() && !hasSomethingToShow(k))
+      result.push_back(*a);
+  }
+  return result;
+}
+
+std::vector<RasterTileKey> MarginTiles(m2::RectD const & rect, int z, m2::PointD const & center, size_t maxCount)
+{
+  auto const inner = CoveringTiles(rect, z, center, maxCount);
+  if (inner.empty())
+    return {};
+  double const size = TileRect(inner.front()).SizeX();
+  m2::RectD outer = rect;
+  outer.Inflate(size, size);
+  auto result = CoveringTiles(outer, z, center, maxCount);
+  std::erase_if(result,
+                [&inner](RasterTileKey const & k) { return std::find(inner.begin(), inner.end(), k) != inner.end(); });
+  return result;
+}
+
 std::string BuildTileUrl(std::string const & baseUrl, RasterTileKey const & key)
 {
   std::string url = baseUrl;
   while (!url.empty() && url.back() == '/')
     url.pop_back();
-  url += "/v1/tiles/" + std::to_string(key.m_z) + "/" + std::to_string(key.m_x) + "/" + std::to_string(key.m_y) +
-         ".jpg";
+  url +=
+      "/v1/tiles/" + std::to_string(key.m_z) + "/" + std::to_string(key.m_x) + "/" + std::to_string(key.m_y) + ".jpg";
   return url;
 }
 

@@ -10,8 +10,10 @@
 # - State orthophotos (DOP) from zoom 12 (min_res), each clipped to its state polygon (coverage/*.geojson, built
 #   from data/borders by scripts/make-coverages.sh), so that every tile comes from the right state.
 #
-# Politeness towards the state servers: at most 2 concurrent requests per server, 256 px tiles (no meta tiles),
-# JPEG, an honest User-Agent without personal data, and the gateway limits the renderings to 4 at a time.
+# Politeness towards the state servers: at most 4 concurrent requests per server, 256 px tiles (no meta tiles),
+# JPEG, an honest User-Agent without personal data, and the gateway limits the renderings to 12 at a time. The
+# sources of one tile are fetched in parallel (MapProxy's TileCreator), so a tile takes as long as its slowest source.
+# Measured 2026-12-22, 24 new tiles: 1.3-3.5 s, before (2 per server, 4 in the gateway) 2.3-7.6 s.
 
 services:
   wmts:
@@ -62,7 +64,7 @@ globals:
   supported_srs: ['EPSG:3857']
   supported_formats: ['image/jpeg']
   min_res: 40
-  concurrent_requests: 2
+  concurrent_requests: 4
   wms_opts:
     version: '1.3.0'
 
@@ -71,7 +73,7 @@ sources:
     type: tile
     url: https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/GoogleMapsCompatible/%(z)s/%(y)s/%(x)s.jpg
     grid: webmercator
-    concurrent_requests: 2
+    concurrent_requests: 4
 
   nw:
     <<: *dop

@@ -53,7 +53,8 @@ public:
   // Called from a loader thread for each finished tile, never after the loader was destroyed.
   using Callback = std::function<void(RasterTileImage && image)>;
 
-  static size_t constexpr kThreads = 4;
+  // The server renders 12 tiles at a time (all devices together).
+  static size_t constexpr kThreads = 6;
   static size_t constexpr kMemoryCacheBytes = 16 * 1024 * 1024;
 
   RasterTileLoader(RasterLayerParams const & params, Callback callback, Fetcher fetcher = nullptr,

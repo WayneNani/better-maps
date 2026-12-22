@@ -19,7 +19,7 @@ export IMAGERY_MAX_ZOOM="${IMAGERY_MAX_ZOOM:-19}"
 export IMAGERY_RATE_PER_MINUTE="${IMAGERY_RATE_PER_MINUTE:-600}"
 export IMAGERY_RATE_BURST="${IMAGERY_RATE_BURST:-300}"
 # Concurrent tile renderings; MapProxy additionally limits the requests per state server (mapproxy.yaml).
-export IMAGERY_MAX_CONCURRENT="${IMAGERY_MAX_CONCURRENT:-4}"
+export IMAGERY_MAX_CONCURRENT="${IMAGERY_MAX_CONCURRENT:-12}"
 export IMAGERY_LOG_LEVEL="${IMAGERY_LOG_LEVEL:-info}"
 export MAPPROXY_MEMORY="${MAPPROXY_MEMORY:-768m}"
 

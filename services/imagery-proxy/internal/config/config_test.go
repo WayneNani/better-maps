@@ -35,7 +35,7 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	if c.Server.MaxZoom != 19 || c.Server.RatePerMinute != 600 || c.Server.RateBurst != 300 ||
-		c.Server.MaxConcurrent != 4 || c.Server.UpstreamTimeout != 30*time.Second {
+		c.Server.MaxConcurrent != 12 || c.Server.UpstreamTimeout != 30*time.Second {
 		t.Fatalf("%+v", c.Server)
 	}
 }
