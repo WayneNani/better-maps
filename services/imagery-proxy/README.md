@@ -65,7 +65,7 @@ CC BY 4.0; laut EOX ist kommerzielle Nutzung bei „vernünftigem“ Verkehr erl
   20–40 Kacheln); darüber `429` mit `Retry-After`. Fehlversuche global ≤ 5/s.
 - **Last auf den Landesservern**: höchstens 12 gleichzeitige Kachelberechnungen im Gateway, höchstens 4
   gleichzeitige Anfragen je Landesserver und bei EOX (MapProxy `concurrent_requests`; bis 2026-12-22 waren es 4
-  und 2, ein Handybildschirm brauchte damit 5–10 s), 256-px-Kacheln ohne Metakacheln, JPEG,
+  und 2: 24 neue Kacheln brauchten damit 2,3–7,6 s statt jetzt 1,3–3,5 s, Hessen jeweils am längsten), 256-px-Kacheln ohne Metakacheln, JPEG,
   gleichzeitige Anfragen derselben Kachel werden zusammengelegt. **Kein Seeding**: Es wird nur geholt, was ein
   Gerät ansieht. User-Agent: `better-maps-imagery-proxy/0.1 (self-hosted tile proxy of an open-source map app; low
   volume, cached)` – ohne persönliche Daten.
