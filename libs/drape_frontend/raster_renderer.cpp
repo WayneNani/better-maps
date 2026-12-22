@@ -26,12 +26,6 @@ namespace
 // Retry a failed tile after this time (404: the server has nothing there).
 auto constexpr kRetryAfterError = std::chrono::seconds(30);
 auto constexpr kRetryAfterNotFound = std::chrono::minutes(10);
-
-std::array<RasterTileKey, 4> Children(RasterTileKey const & k)
-{
-  return {RasterTileKey(k.m_z + 1, 2 * k.m_x, 2 * k.m_y), RasterTileKey(k.m_z + 1, 2 * k.m_x + 1, 2 * k.m_y),
-          RasterTileKey(k.m_z + 1, 2 * k.m_x, 2 * k.m_y + 1), RasterTileKey(k.m_z + 1, 2 * k.m_x + 1, 2 * k.m_y + 1)};
-}
 }  // namespace
 
 RasterRenderer::RasterRenderer() = default;
@@ -65,17 +59,26 @@ bool RasterRenderer::UpdateWanted(ScreenBase const & screen, double visualScale,
   double const tilePx = 256.0 * std::clamp(visualScale / 1.5, 1.0, 2.0);
   int const preferredZoom = raster::ZoomForScale(screen.GetScale(), tilePx, 0, kMaxZoom);
   m_wanted = raster::WantedTiles(screen.ClipRect(), screen.GetOrg(), preferredZoom, kMaxWantedTiles, m_zoom);
+  // Only if there is room for it (not in the 3D view, whose clip rect reaches far).
+  m_margin = raster::MarginTiles(screen.ClipRect(), m_zoom, screen.GetOrg(), kMaxWantedTiles);
 
   auto const now = Clock::now();
   std::vector<RasterTileKey> missing;
-  for (auto const & k : m_wanted)
+  auto const addMissing = [&](std::vector<RasterTileKey> const & keys)
   {
-    if (m_tiles.contains(k))
-      continue;
-    if (auto const it = m_failed.find(k); it != m_failed.end() && it->second > now)
-      continue;
-    missing.push_back(k);
-  }
+    for (auto const & k : keys)
+    {
+      if (m_tiles.contains(k))
+        continue;
+      if (auto const it = m_failed.find(k); it != m_failed.end() && it->second > now)
+        continue;
+      missing.push_back(k);
+    }
+  };
+  addMissing(raster::CoarseTiles(m_wanted, kCoarseLevels, kMaxFallbackLevels,
+                                 [this](RasterTileKey const & k) { return m_tiles.contains(k); }));
+  addMissing(m_wanted);
+  addMissing(m_margin);
   if (missing == m_lastToLoad)
     return false;
   m_lastToLoad = missing;
@@ -166,7 +169,7 @@ void RasterRenderer::Render(ref_ptr<dp::GraphicsContext> context, ref_ptr<gpu::P
     int children = 0;
     if (k.m_z < kMaxZoom)
     {
-      for (auto const & c : Children(k))
+      for (auto const & c : raster::Children(k))
       {
         if (IsDrawable(c))
         {
@@ -204,9 +207,11 @@ void RasterRenderer::Render(ref_ptr<dp::GraphicsContext> context, ref_ptr<gpu::P
   // Without wanted tiles (empty view) nothing is covered.
   m_coverageValid = !m_wanted.empty();
 
-  for (auto const & k : m_wanted)
-    if (auto it = m_tiles.find(k); it != m_tiles.end())
-      it->second.m_lastUsedFrame = m_frame;
+  // The margin too: otherwise it could be evicted and loaded again all the time.
+  for (auto const * keys : {&m_wanted, &m_margin})
+    for (auto const & k : *keys)
+      if (auto it = m_tiles.find(k); it != m_tiles.end())
+        it->second.m_lastUsedFrame = m_frame;
   EvictTextures(draw);
 }
 
@@ -219,8 +224,8 @@ void RasterRenderer::EvictTextures(std::vector<RasterTileKey> const & inUse)
   for (auto const & [key, tile] : m_tiles)
     if (!keep.contains(key))
       candidates.emplace_back(tile.m_lastUsedFrame, key);
-  std::sort(candidates.begin(), candidates.end(),
-            [](auto const & a, auto const & b) { return a.first != b.first ? a.first < b.first : a.second < b.second; });
+  std::sort(candidates.begin(), candidates.end(), [](auto const & a, auto const & b)
+  { return a.first != b.first ? a.first < b.first : a.second < b.second; });
   for (auto const & c : candidates)
   {
     if (m_tiles.size() <= kMaxTextures)
@@ -246,6 +251,7 @@ void RasterRenderer::Clear()
   m_tiles.clear();
   m_failed.clear();
   m_wanted.clear();
+  m_margin.clear();
   m_lastToLoad.clear();
   m_uncovered.clear();
   m_coverageValid = false;

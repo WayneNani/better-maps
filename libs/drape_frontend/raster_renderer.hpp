@@ -39,6 +39,8 @@ public:
   static size_t constexpr kMaxWantedTiles = 64;
   static int constexpr kMaxZoom = 19;
   static int constexpr kMaxFallbackLevels = 6;
+  // Where there is nothing to show yet, tiles this many levels up are loaded first (blurry, but there at once).
+  static int constexpr kCoarseLevels = 2;
 
   RasterRenderer();
   ~RasterRenderer();
@@ -47,7 +49,7 @@ public:
   void OnTileLoaded(raster::RasterTileImage && image);
 
   // Computes the tiles of |screen|. Returns true if the tiles to load changed; |toLoad| then holds them, most
-  // important first.
+  // important first: coarse tiles for parts without anything to show, the tiles of the view, a margin around it.
   bool UpdateWanted(ScreenBase const & screen, double visualScale, std::vector<raster::RasterTileKey> & toLoad);
 
   void Render(ref_ptr<dp::GraphicsContext> context, ref_ptr<gpu::ProgramManager> mng, ScreenBase const & screen,
@@ -81,6 +83,8 @@ private:
   std::unordered_map<raster::RasterTileKey, Clock::time_point, raster::RasterTileKeyHash> m_failed;
 
   std::vector<raster::RasterTileKey> m_wanted;
+  // Around the view, loaded in advance.
+  std::vector<raster::RasterTileKey> m_margin;
   std::vector<raster::RasterTileKey> m_lastToLoad;
   int m_zoom = 0;
 

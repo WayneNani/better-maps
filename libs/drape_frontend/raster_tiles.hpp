@@ -8,6 +8,7 @@
 
 #include "geometry/rect2d.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -44,6 +45,9 @@ struct RasterTileKeyHash
 
 std::string DebugPrint(RasterTileKey const & key);
 
+// The four tiles one level down.
+std::array<RasterTileKey, 4> Children(RasterTileKey const & key);
+
 // Mercator rect of a tile.
 m2::RectD TileRect(RasterTileKey const & key);
 
@@ -62,6 +66,16 @@ std::vector<RasterTileKey> CoveringTiles(m2::RectD const & rect, int z, m2::Poin
 // |maxCount| (e.g. in the 3D view, whose clip rect reaches far). |zoom| receives the chosen zoom.
 std::vector<RasterTileKey> WantedTiles(m2::RectD const & rect, m2::PointD const & center, int preferredZoom,
                                        size_t maxCount, int & zoom);
+
+// Coarse tiles that fill the view quickly while the |wanted| ones load: the ancestors |levels| levels up (16 times
+// fewer for 2 levels) of the wanted tiles that have nothing to show yet, in the order of |wanted|, each once. A wanted
+// tile has something to show if itself, an ancestor up to |maxFallbackLevels| levels up or all its children |isLoaded|.
+std::vector<RasterTileKey> CoarseTiles(std::vector<RasterTileKey> const & wanted, int levels, int maxFallbackLevels,
+                                       std::function<bool(RasterTileKey const &)> const & isLoaded);
+
+// The tiles at zoom |z| in a margin of one tile around |rect|, nearest to |center| first, to be loaded before they
+// come into view. Empty if the tiles of the view and the margin together would be more than |maxCount|.
+std::vector<RasterTileKey> MarginTiles(m2::RectD const & rect, int z, m2::PointD const & center, size_t maxCount);
 
 // "<base>/v1/tiles/<z>/<x>/<y>.jpg"; a trailing slash of |baseUrl| is ignored.
 std::string BuildTileUrl(std::string const & baseUrl, RasterTileKey const & key);

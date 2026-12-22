@@ -1,9 +1,11 @@
 #include "testing/testing.hpp"
 
+#include "drape_frontend/raster_renderer.hpp"
 #include "drape_frontend/raster_tile_loader.hpp"
 #include "drape_frontend/raster_tiles.hpp"
 
 #include "geometry/mercator.hpp"
+#include "geometry/screenbase.hpp"
 
 #include "3party/stb_image/stb_image_write.h"
 
@@ -51,8 +53,8 @@ std::string MakePng(int size, uint8_t value)
   std::vector<uint8_t> pixels(static_cast<size_t>(size) * size * 3, value);
   std::string out;
   stbi_write_png_to_func([](void * ctx, void * data, int n)
-  { static_cast<std::string *>(ctx)->append(static_cast<char const *>(data), n); }, &out, size, size, 3,
-                         pixels.data(), size * 3);
+  { static_cast<std::string *>(ctx)->append(static_cast<char const *>(data), n); }, &out, size, size, 3, pixels.data(),
+                         size * 3);
   return out;
 }
 
@@ -169,6 +171,169 @@ UNIT_TEST(RasterTiles_WantedTilesLowersZoom)
 
   tiles = WantedTiles({}, {0, 0}, 10, 64, zoom);
   TEST(tiles.empty(), ());
+}
+
+UNIT_TEST(RasterTiles_Children)
+{
+  RasterTileKey const k(5, 10, 20);
+  for (auto const & c : Children(k))
+  {
+    TEST(c.IsValid(), (c));
+    TEST_EQUAL(*Ancestor(c, 1), k, (c));
+  }
+  auto const children = Children(k);
+  TEST_EQUAL(std::set<RasterTileKey>(children.begin(), children.end()).size(), 4, ());
+}
+
+UNIT_TEST(RasterTiles_CoarseTiles)
+{
+  std::set<RasterTileKey> loaded;
+  auto const isLoaded = [&loaded](RasterTileKey const & k) { return loaded.contains(k); };
+  // Two tiles below 15/2/3 and one below 15/3/3, the most important first.
+  std::vector<RasterTileKey> const wanted = {{17, 12, 13}, {17, 11, 13}, {17, 10, 13}};
+  std::vector<RasterTileKey> const both = {{15, 3, 3}, {15, 2, 3}};
+
+  TEST_EQUAL(CoarseTiles(wanted, 2, 6, isLoaded), both, ("nothing loaded: each ancestor once, in the wanted order"));
+
+  loaded = {{17, 12, 13}};
+  TEST_EQUAL(CoarseTiles(wanted, 2, 6, isLoaded), std::vector<RasterTileKey>{both[1]}, ("the tile itself is there"));
+
+  loaded = {{17, 12, 13}, {17, 11, 13}};
+  TEST_EQUAL(CoarseTiles(wanted, 2, 6, isLoaded), std::vector<RasterTileKey>{both[1]}, ("10/13 still shows nothing"));
+
+  loaded = {{12, 0, 0}};
+  TEST(CoarseTiles(wanted, 2, 6, isLoaded).empty(), ("an ancestor 5 levels up is shown"));
+  TEST_EQUAL(CoarseTiles(wanted, 2, 4, isLoaded), both, ("too far up to be shown"));
+
+  // After zooming out: covered by all four children, but not by three.
+  auto const children = Children({17, 12, 13});
+  loaded = {children.begin(), children.end()};
+  TEST_EQUAL(CoarseTiles(wanted, 2, 6, isLoaded), std::vector<RasterTileKey>{both[1]}, ());
+  loaded.erase(children[0]);
+  TEST_EQUAL(CoarseTiles(wanted, 2, 6, isLoaded), both, ());
+
+  // No ancestors that far up.
+  loaded.clear();
+  TEST(CoarseTiles({{1, 0, 0}}, 2, 6, isLoaded).empty(), ());
+  TEST(CoarseTiles({}, 2, 6, isLoaded).empty(), ());
+}
+
+UNIT_TEST(RasterTiles_MarginTiles)
+{
+  double const size = TileRect({10, 0, 0}).SizeX();
+  m2::PointD const c = TileRect({10, 500, 300}).Center();
+  // Within one tile: its 8 neighbours.
+  m2::RectD const view(c.x - size / 4, c.y - size / 4, c.x + size / 4, c.y + size / 4);
+  auto const margin = MarginTiles(view, 10, c, 64);
+  TEST_EQUAL(margin.size(), 8, (margin));
+  for (auto const & k : margin)
+  {
+    TEST(k != RasterTileKey(10, 500, 300), ("the view itself is not part of the margin"));
+    TEST_LESS_OR_EQUAL(std::abs(static_cast<int>(k.m_x) - 500), 1, (k));
+    TEST_LESS_OR_EQUAL(std::abs(static_cast<int>(k.m_y) - 300), 1, (k));
+  }
+  // Direct neighbours before the diagonal ones.
+  for (size_t i = 0; i < 4; ++i)
+    TEST(margin[i].m_x == 500 || margin[i].m_y == 300, (margin));
+
+  // No room for the margin, or for the view.
+  TEST(MarginTiles(view, 10, c, 8).empty(), ());
+  TEST_EQUAL(MarginTiles(view, 10, c, 9).size(), 8, ());
+  TEST(MarginTiles({}, 10, c, 64).empty(), ());
+  // Nothing beyond the edge of the world.
+  TEST_EQUAL(MarginTiles({-179, 170, -178, 171}, 1, {-178.5, 170.5}, 64).size(), 3, ());
+}
+
+RasterTileImage LoadedImage(RasterTileKey const & key)
+{
+  RasterTileImage image;
+  image.m_key = key;
+  image.m_width = image.m_height = 1;
+  image.m_rgba.assign(4, 255);
+  return image;
+}
+
+RasterTileImage FailedImage(RasterTileKey const & key)
+{
+  RasterTileImage image;
+  image.m_key = key;
+  image.m_failed = true;
+  image.m_httpCode = 503;
+  return image;
+}
+
+// A phone screen of 1080 x 2400 px over Bonn at about zoom 17.
+ScreenBase PhoneScreen()
+{
+  ScreenBase screen;
+  screen.OnSize(0, 0, 1080, 2400);
+  auto const c = mercator::FromLatLon(50.7374, 7.0982);
+  double const scale = 360.0 / (131072.0 * 512.0);
+  screen.SetFromRect(
+      m2::AnyRectD(m2::RectD(c.x - 540 * scale, c.y - 1200 * scale, c.x + 540 * scale, c.y + 1200 * scale)));
+  return screen;
+}
+
+UNIT_TEST(RasterRenderer_LoadsCoarseThenViewThenMargin)
+{
+  auto const screen = PhoneScreen();
+  double constexpr kVisualScale = 3.0;
+  df::RasterRenderer renderer;
+  std::vector<RasterTileKey> toLoad;
+  TEST(renderer.UpdateWanted(screen, kVisualScale, toLoad), ());
+  auto const view = CoveringTiles(screen.ClipRect(), 17, screen.GetOrg(), 64);
+  TEST_GREATER_OR_EQUAL(view.size(), 15, ());
+
+  // A few coarse tiles, then the tiles of the view, then the margin.
+  size_t coarse = 0;
+  while (coarse < toLoad.size() && toLoad[coarse].m_z == 15)
+    ++coarse;
+  TEST_GREATER(coarse, 0, ());
+  TEST_LESS_OR_EQUAL(coarse, 6, ());
+  TEST_GREATER(toLoad.size(), coarse + view.size(), ("there is a margin"));
+  TEST(std::equal(view.begin(), view.end(), toLoad.begin() + coarse), (toLoad));
+  for (size_t i = coarse + view.size(); i < toLoad.size(); ++i)
+  {
+    TEST_EQUAL(toLoad[i].m_z, 17, ());
+    TEST(!TileRect(toLoad[i]).IsIntersect(screen.ClipRect()), (toLoad[i]));
+  }
+  TEST_EQUAL(std::set<RasterTileKey>(toLoad.begin(), toLoad.end()).size(), toLoad.size(), ("each once"));
+  TEST_LESS(toLoad.size(), df::RasterRenderer::kMaxTextures, ());
+
+  // Unchanged view: nothing new to tell the loader.
+  std::vector<RasterTileKey> next;
+  TEST(!renderer.UpdateWanted(screen, kVisualScale, next), ());
+
+  // With the coarse tiles there, only the sharp ones remain.
+  for (size_t i = 0; i < coarse; ++i)
+    renderer.OnTileLoaded(LoadedImage(toLoad[i]));
+  TEST(renderer.UpdateWanted(screen, kVisualScale, next), ());
+  TEST_EQUAL(next, std::vector<RasterTileKey>(toLoad.begin() + coarse, toLoad.end()), ());
+
+  // All there: nothing left.
+  for (auto const & k : next)
+    renderer.OnTileLoaded(LoadedImage(k));
+  TEST(renderer.UpdateWanted(screen, kVisualScale, next), ());
+  TEST(next.empty(), (next));
+}
+
+UNIT_TEST(RasterRenderer_FailedCoarseTilesDoNotBlock)
+{
+  auto const screen = PhoneScreen();
+  df::RasterRenderer renderer;
+  std::vector<RasterTileKey> toLoad, next;
+  TEST(renderer.UpdateWanted(screen, 3.0, toLoad), ());
+  size_t coarse = 0;
+  for (auto const & k : toLoad)
+  {
+    if (k.m_z == 15)
+    {
+      renderer.OnTileLoaded(FailedImage(k));
+      ++coarse;
+    }
+  }
+  TEST(renderer.UpdateWanted(screen, 3.0, next), ());
+  TEST_EQUAL(next, std::vector<RasterTileKey>(toLoad.begin() + coarse, toLoad.end()), ("not asked for again at once"));
 }
 
 UNIT_TEST(RasterTiles_BuildTileUrl)
@@ -432,6 +597,40 @@ UNIT_TEST(RasterTiles_LoaderFetchesCachesAndReportsFailures)
     TEST(!collector.Images()[0].m_failed, ());
     TEST_EQUAL(fetches.load(), 3, ());
   }
+}
+
+UNIT_TEST(RasterTiles_LoaderParallelDownloads)
+{
+  RasterLayerParams params;
+  params.m_enabled = true;
+  params.m_url = "http://server";
+  params.m_token = "secret-token-0123456789";
+
+  // Every download waits until kThreads of them run at the same time.
+  std::mutex mutex;
+  std::condition_variable cv;
+  size_t running = 0, maxRunning = 0;
+  std::string const png = MakePng(256, 1);
+  auto fetcher = [&](std::string const &, std::string const &)
+  {
+    std::unique_lock lock(mutex);
+    maxRunning = std::max(maxRunning, ++running);
+    cv.notify_all();
+    cv.wait_for(lock, std::chrono::seconds(5), [&] { return maxRunning >= RasterTileLoader::kThreads; });
+    --running;
+    return RasterTileLoader::FetchResult{200, png};
+  };
+
+  Collector collector;
+  RasterTileLoader loader(params, [&](RasterTileImage && img) { collector.Add(std::move(img)); }, fetcher);
+  std::vector<RasterTileKey> keys;
+  for (uint32_t i = 0; i < 12; ++i)
+    keys.emplace_back(14, i, 1);
+  loader.SetWanted(keys);
+  TEST(collector.WaitFor(12), ());
+  std::lock_guard lock(mutex);
+  TEST_EQUAL(RasterTileLoader::kThreads, 6, ());
+  TEST_EQUAL(maxRunning, RasterTileLoader::kThreads, ());
 }
 
 UNIT_TEST(RasterTiles_LoaderNoCallbackAfterDestruction)
