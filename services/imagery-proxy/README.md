@@ -63,8 +63,9 @@ CC BY 4.0; laut EOX ist kommerzielle Nutzung bei „vernünftigem“ Verkehr erl
   Zeile (wird nach ≤ 30 s bzw. bei `SIGHUP` neu gelesen).
 - **Ratenlimit pro Token**: im Mittel 600 Kacheln/Minute, bis zu 300 auf einmal (ein Handybildschirm braucht
   20–40 Kacheln); darüber `429` mit `Retry-After`. Fehlversuche global ≤ 5/s.
-- **Last auf den Landesservern**: höchstens 4 gleichzeitige Kachelberechnungen im Gateway, höchstens 2
-  gleichzeitige Anfragen je Landesserver (MapProxy `concurrent_requests`), 256-px-Kacheln ohne Metakacheln, JPEG,
+- **Last auf den Landesservern**: höchstens 12 gleichzeitige Kachelberechnungen im Gateway, höchstens 4
+  gleichzeitige Anfragen je Landesserver und bei EOX (MapProxy `concurrent_requests`; bis 2026-12-22 waren es 4
+  und 2, ein Handybildschirm brauchte damit 5–10 s), 256-px-Kacheln ohne Metakacheln, JPEG,
   gleichzeitige Anfragen derselben Kachel werden zusammengelegt. **Kein Seeding**: Es wird nur geholt, was ein
   Gerät ansieht. User-Agent: `better-maps-imagery-proxy/0.1 (self-hosted tile proxy of an open-source map app; low
   volume, cached)` – ohne persönliche Daten.
@@ -133,7 +134,7 @@ Skripte (`scripts/common.sh`, alles über Umgebungsvariablen):
 | `IMAGERY_CACHE` | `~/.cache/bettermaps-imagery` | Kachel-Cache (`tiles/`) |
 | `IMAGERY_CACHE_MAX_MB` / `IMAGERY_CACHE_MAX_AGE` | `1024` / `720h` | Größen- und Altersgrenze des Caches |
 | `IMAGERY_RATE_PER_MINUTE` / `IMAGERY_RATE_BURST` | `600` / `300` | Ratenlimit pro Token |
-| `IMAGERY_MAX_CONCURRENT` | `4` | Gleichzeitige Kachelberechnungen |
+| `IMAGERY_MAX_CONCURRENT` | `12` | Gleichzeitige Kachelberechnungen |
 | `IMAGERY_MAX_ZOOM` | `19` | Höchste ausgelieferte Zoomstufe |
 | `MAPPROXY_VERSION` / `MAPPROXY_MEMORY` | `8.1.1` / `768m` | MapProxy-Image und Speicherlimit |
 

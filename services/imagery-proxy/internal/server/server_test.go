@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -372,6 +373,43 @@ func TestConcurrentRequestsShareOneRendering(t *testing.T) {
 	}
 	if n := e.tiles.count(); n > 2 {
 		t.Fatalf("%d renderings for one tile", n)
+	}
+}
+
+// A phone screen asks for 20-40 new tiles at once: with the defaults, 12 different tiles render at the same time
+// (4 per state server in MapProxy), the 13th waits for a free slot instead of failing.
+func TestDefaultConcurrentRenderings(t *testing.T) {
+	cfg := DefaultConfig()
+	if cfg.MaxConcurrent != 12 {
+		t.Fatalf("MaxConcurrent %d", cfg.MaxConcurrent)
+	}
+	e := newEnv(t, cfg)
+	e.tiles.block = make(chan struct{})
+	e.tiles.inside = make(chan struct{}, 20)
+	codes := make(chan int, 13)
+	for i := 0; i < 13; i++ {
+		go func() { codes <- e.get(fmt.Sprintf("/v1/tiles/12/%d/7.jpg", 100+i), tokenPixel).Code }()
+	}
+	for i := 0; i < 12; i++ {
+		select {
+		case <-e.tiles.inside:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("only %d renderings in parallel", i)
+		}
+	}
+	select {
+	case <-e.tiles.inside:
+		t.Fatal("13th rendering started before a slot was free")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(e.tiles.block)
+	for i := 0; i < 13; i++ {
+		if c := <-codes; c != 200 {
+			t.Fatal(c)
+		}
+	}
+	if n := e.tiles.count(); n != 13 {
+		t.Fatalf("%d renderings", n)
 	}
 }
 

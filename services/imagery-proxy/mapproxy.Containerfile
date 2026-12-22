@@ -7,7 +7,7 @@ FROM ghcr.io/mapproxy/mapproxy/mapproxy:${MAPPROXY_VERSION}
 RUN pip install --user --no-cache-dir --disable-pip-version-check gunicorn==23.0.0
 WORKDIR /mapproxy
 EXPOSE 8080
-# 2 processes x 4 threads; renderings are limited by the gateway (4) and per state server (2) anyway.
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--threads", "4", "--worker-class", "gthread", \
+# 2 processes x 8 threads, more than the gateway lets through (12 renderings); per state server MapProxy allows 4.
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--threads", "8", "--worker-class", "gthread", \
      "--worker-tmp-dir", "/dev/shm", "--timeout", "60", "--graceful-timeout", "10", "--log-level", "warning", \
      "app:application"]
