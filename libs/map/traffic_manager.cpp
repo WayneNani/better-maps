@@ -143,7 +143,7 @@ void TrafficManager::SetEnabled(bool enabled)
       if (!m_traffDecoder)
         // deferred decoder initialization (requires maps to be loaded)
         m_traffDecoder = make_unique<traffxml::DefaultTraffDecoder>(m_dataSource, m_countryInfoGetterFn,
-                                                                    m_countryParentNameGetterFn, m_messageCache);
+                                                                    m_countryParentNameGetterFn);
       if (!m_storage && !IsTestMode())
       {
         m_storage = std::make_unique<traffxml::LocalStorage>(kTrafficXMLFileName);
@@ -502,6 +502,7 @@ bool TrafficManager::RestoreCache()
         if (!message.m_decoded.empty())
         {
           hasDecoded = true;
+          m_traffDecoder->RememberDecoded(message);
           // store message in cache
           m_messageCache.insert_or_assign(message.m_id, message);
         }

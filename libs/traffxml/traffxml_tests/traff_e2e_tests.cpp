@@ -117,7 +117,7 @@ public:
       m_countryParentGetter = std::make_unique<storage::CountryParentGetter>();
       m_decoder = std::make_unique<traffxml::DefaultTraffDecoder>(
           m_dataSource, [this]() -> storage::CountryInfoGetter const & { return *m_countryInfoGetter; },
-          [this](std::string const & id) { return (*m_countryParentGetter)(id); }, m_messageCache);
+          [this](std::string const & id) { return (*m_countryParentGetter)(id); });
     }
 
     size_t decodedCount = 0;
@@ -132,7 +132,6 @@ public:
       LOG(LINFO, ("Decoded", message.m_id, "to", segments, "segment(s)"));
       if (segments > 0)
         ++decodedCount;
-      m_messageCache.insert_or_assign(message.m_id, message);
     }
     return decodedCount;
   }
@@ -145,7 +144,6 @@ protected:
   TestSourceManager m_manager;
   std::unique_ptr<storage::CountryInfoGetter> m_countryInfoGetter;
   std::unique_ptr<storage::CountryParentGetter> m_countryParentGetter;
-  std::map<std::string, traffxml::TraffMessage> m_messageCache;
   std::unique_ptr<traffxml::DefaultTraffDecoder> m_decoder;
 };
 

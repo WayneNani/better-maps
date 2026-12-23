@@ -124,7 +124,7 @@ bool TraffMessage::IsExpired(traffic::IsoTime now)
   return GetEffectiveExpirationTime() < now;
 }
 
-std::optional<TrafficImpact> TraffMessage::GetTrafficImpact()
+std::optional<TrafficImpact> TraffMessage::GetTrafficImpact() const
 {
   // no events, no impact
   if (m_events.empty())

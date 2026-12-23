@@ -72,9 +72,9 @@ public:
   {
     classificator::Load();
     m_countryInfoGetter = storage::CountryInfoReader::CreateCountryInfoGetter(GetPlatform());
-    m_decoder = std::make_unique<traffxml::DefaultTraffDecoder>(
-        m_dataSource, [this]() -> storage::CountryInfoGetter const & { return *m_countryInfoGetter; },
-        [this](std::string const & id) { return m_countryParentGetter(id); }, m_messageCache);
+    m_decoder =
+        std::make_unique<traffxml::DefaultTraffDecoder>(m_dataSource, [this]() -> storage::CountryInfoGetter const &
+    { return *m_countryInfoGetter; }, [this](std::string const & id) { return m_countryParentGetter(id); });
   }
 
   /// Returns false if the map is not available, in which case the test should be skipped.
@@ -129,7 +129,6 @@ protected:
   FrozenDataSource m_dataSource;
   std::unique_ptr<storage::CountryInfoGetter> m_countryInfoGetter;
   storage::CountryParentGetter m_countryParentGetter;
-  std::map<std::string, TraffMessage> m_messageCache;
   std::string m_mwmPath;
   std::unique_ptr<traffxml::DefaultTraffDecoder> m_decoder;
 };
@@ -156,7 +155,7 @@ UNIT_CLASS_TEST(DecoderTest, TraffDecoder_FirstMapRegisteredLater)
   TEST(!message.m_decoded.empty(), ());
 }
 
-// Segments are reused from the message cache if only the event changed. Their map may be gone by then.
+// Segments are reused if only the event changed. Their map may be gone by then.
 UNIT_CLASS_TEST(DecoderTest, TraffDecoder_MapRemovedBeforeImpactChange)
 {
   if (!RegisterMap("Germany_Berlin"))
@@ -165,7 +164,6 @@ UNIT_CLASS_TEST(DecoderTest, TraffDecoder_MapRemovedBeforeImpactChange)
       MakeMessage("1", {52.473796, 13.352521}, {52.470269, 13.374053}, "A 100", traffxml::EventType::CongestionQueue);
   m_decoder->DecodeMessage(message);
   TEST(!message.m_decoded.empty(), ());
-  m_messageCache.insert_or_assign(message.m_id, message);
 
   m_dataSource.DeregisterMap(platform::CountryFile("Germany_Berlin"));
 
@@ -204,6 +202,85 @@ UNIT_CLASS_TEST(DecoderTest, TraffDecoder_ManyMessages)
   LOG(LINFO, ("Decoded", decoded, "of", messages.size(), "messages to", segments, "segments in",
               timer.ElapsedMilliseconds(), "ms, hash", hash));
   TEST_GREATER(decoded, messages.size() * 3 / 4, ());
+}
+
+// Servers renew messages regularly, without any change of the location. Neither the ones which could be decoded, nor
+// those which could not should be decoded again.
+UNIT_CLASS_TEST(DecoderTest, TraffDecoder_RenewedMessages)
+{
+  if (!RegisterMap("Germany_Berlin"))
+    return;
+  auto messages = MakeMessagesFromMap(20);
+  TEST_GREATER(messages.size(), 10, ());
+  // Kladow and Wannsee are on different sides of the Havel: the route is much longer than the distance.
+  for (size_t i = 0; i < 3; ++i)
+    messages.push_back(MakeMessage("river:" + std::to_string(i), {52.4530 + i * 1e-4, 13.1440}, {52.4330, 13.1640},
+                                   "B 999", traffxml::EventType::CongestionQueue));
+
+  auto const decodeAll = [&]
+  {
+    base::Timer timer;
+    size_t const before = m_decoder->GetCalculatedRoutesCount();
+    size_t failed = 0;
+    for (auto & message : messages)
+    {
+      message.m_decoded.clear();
+      m_decoder->DecodeMessage(message);
+      failed += message.m_decoded.empty();
+    }
+    size_t const routes = m_decoder->GetCalculatedRoutesCount() - before;
+    LOG(LINFO, ("MEASURE", messages.size(), "messages,", failed, "not decoded,", routes, "routes,",
+                timer.ElapsedMilliseconds(), "ms"));
+    return routes;
+  };
+  TEST_EQUAL(decodeAll(), messages.size(), ());
+  auto const first = messages;
+  TEST_EQUAL(decodeAll(), 0, ());
+  size_t failed = 0;
+  for (size_t i = 0; i < messages.size(); ++i)
+  {
+    TEST(messages[i].m_decoded == first[i].m_decoded, (messages[i].m_id));
+    failed += messages[i].m_decoded.empty();
+  }
+  TEST_GREATER_OR_EQUAL(failed, 3, ());
+
+  // Closures are decoded differently, another impact is not.
+  auto message = first.front();
+  message.m_events = MakeMessage("", {}, {}, "", traffxml::EventType::CongestionStationaryTraffic).m_events;
+  size_t before = m_decoder->GetCalculatedRoutesCount();
+  m_decoder->DecodeMessage(message);
+  TEST_EQUAL(m_decoder->GetCalculatedRoutesCount(), before + 1, ("the first one is a closure"));
+  message.m_events = MakeMessage("", {}, {}, "", traffxml::EventType::CongestionSlowTraffic).m_events;
+  m_decoder->DecodeMessage(message);
+  TEST_EQUAL(m_decoder->GetCalculatedRoutesCount(), before + 1, ());
+  TEST(!message.m_decoded.empty(), ());
+
+  // A new version of the map: try everything again.
+  m_decoder->ReleaseMapData();
+  m_dataSource.DeregisterMap(platform::CountryFile("Germany_Berlin"));
+  TEST(RegisterMap("Germany_Berlin"), ());
+  before = m_decoder->GetCalculatedRoutesCount();
+  message = first.back();
+  m_decoder->DecodeMessage(message);
+  TEST_EQUAL(m_decoder->GetCalculatedRoutesCount(), before + 1, ());
+}
+
+// Segments of messages from the file of the last session are used as well.
+UNIT_CLASS_TEST(DecoderTest, TraffDecoder_RememberDecoded)
+{
+  if (!RegisterMap("Germany_Berlin"))
+    return;
+  auto message =
+      MakeMessage("1", {52.473796, 13.352521}, {52.470269, 13.374053}, "A 100", traffxml::EventType::CongestionQueue);
+  auto const mwmId = m_dataSource.GetMwmIdByCountryFile(platform::CountryFile("Germany_Berlin"));
+  message.m_decoded[mwmId][{1, 2, 0}] = traffic::SpeedGroup::G2;
+  m_decoder->RememberDecoded(message);
+
+  auto renewed = message;
+  renewed.m_decoded.clear();
+  m_decoder->DecodeMessage(renewed);
+  TEST(renewed.m_decoded == message.m_decoded, ());
+  TEST_EQUAL(m_decoder->GetCalculatedRoutesCount(), 0, ());
 }
 
 // The graphs of the maps are kept for the next message, but not longer.

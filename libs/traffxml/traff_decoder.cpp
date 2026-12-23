@@ -137,12 +137,10 @@ auto constexpr kTurnPenaltyFullAngle = 90.0;
 uint32_t constexpr kInvalidFeatureId = std::numeric_limits<uint32_t>::max();
 
 TraffDecoder::TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                           const CountryParentNameGetterFn & countryParentNameGetter,
-                           std::map<std::string, TraffMessage> & messageCache)
+                           const CountryParentNameGetterFn & countryParentNameGetter)
   : m_dataSource(dataSource)
   , m_countryInfoGetterFn(countryInfoGetter)
   , m_countryParentNameGetterFn(countryParentNameGetter)
-  , m_messageCache(messageCache)
 {}
 
 void TraffDecoder::ApplyTrafficImpact(traffxml::TrafficImpact & impact, traffxml::GlobalSimpleColoring & decoded)
@@ -276,54 +274,34 @@ void TraffDecoder::DecodeMessage(traffxml::TraffMessage & message)
     return;
   SCOPE_GUARD(resetImpact, [this] { m_trafficImpact = std::nullopt; });
 
-  traffxml::GlobalSimpleColoring decoded;
-  bool isDecoded = false;
-
-  std::vector<std::string> ids = message.m_replaces;
-  ids.insert(ids.begin(), message.m_id);
-
-  for (auto & id : ids)
-  {
-    auto it = m_messageCache.find(id);
-    if ((it != m_messageCache.end())
-        && !it->second.m_decoded.empty()
-        && (it->second.m_location == message.m_location))
-    {
-      // cache already has a message with reusable location
-
-      LOG(LINFO, ("    Location for message", message.m_id, "can be reused from cache"));
-
-      std::optional<traffxml::TrafficImpact> cachedImpact = it->second.GetTrafficImpact();
-      if (cachedImpact.has_value() && cachedImpact.value() == m_trafficImpact.value())
-      {
-        LOG(LINFO, ("    Impact for message", message.m_id, "unchanged, reusing cached coloring"));
-
-        // same impact, m_decoded can be reused altogether
-        message.m_decoded = it->second.m_decoded;
-        return;
-      }
-      else if (!isDecoded)
-      {
-        /*
-         * populate only on first occurrence but continue searching, we might find a matching
-         * location with matching impact
-         */
-        decoded = it->second.m_decoded;
-        isDecoded = true;
-      }
-    }
-  }
   /*
    * Messages come from a server and the caller is a worker thread, i.e. an exception would terminate the app each time
    * the message is received.
    */
   try
   {
-    if (!isDecoded)
+    UpdateMaps();
+
+    traffxml::GlobalSimpleColoring decoded;
+    if (auto known = m_decodedLocations.Find(*message.m_location, *m_trafficImpact))
+    {
+      decoded = std::move(known->m_decoded);
+      if (known->m_impact == *m_trafficImpact || decoded.empty())
+      {
+        LOG(LINFO, ("    Location of message", message.m_id, decoded.empty() ? "cannot be decoded" : "is known"));
+        message.m_decoded = std::move(decoded);
+        return;
+      }
+      LOG(LINFO, ("    Location of message", message.m_id, "is known, but the impact has changed"));
+    }
+    else
+    {
       DecodeLocation(message, decoded);
+    }
 
     ApplyTrafficImpact(m_trafficImpact.value(), decoded);
-    std::swap(message.m_decoded, decoded);
+    m_decodedLocations.Put(*message.m_location, *m_trafficImpact, decoded);
+    message.m_decoded = std::move(decoded);
   }
   catch (std::exception const & e)
   {
@@ -332,12 +310,21 @@ void TraffDecoder::DecodeMessage(traffxml::TraffMessage & message)
   }
 }
 
+void TraffDecoder::RememberDecoded(traffxml::TraffMessage const & message)
+{
+  if (!message.m_location || message.m_decoded.empty())
+    return;
+  // Otherwise, maps which are already registered would be considered newer than this message.
+  UpdateMaps();
+  if (auto const impact = message.GetTrafficImpact())
+    m_decodedLocations.Put(*message.m_location, *impact, message.m_decoded);
+}
+
 // Disabled for now, as the OpenLR-based decoder is slow, buggy and not well suited to the task.
 #if 0
 OpenLrV3TraffDecoder::OpenLrV3TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                                           const CountryParentNameGetterFn & countryParentNameGetter,
-                                           std::map<std::string, TraffMessage> & messageCache)
-  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter, messageCache)
+                                           const CountryParentNameGetterFn & countryParentNameGetter)
+  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter)
   , m_openLrDecoder(dataSource, countryParentNameGetter)
 {}
 
@@ -873,9 +860,8 @@ routing::RoutingOptions RoutingTraffDecoder::DecoderRouter::GetRoutingOptions()
 }
 
 RoutingTraffDecoder::RoutingTraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                                         const CountryParentNameGetterFn & countryParentNameGetter,
-                                         std::map<std::string, TraffMessage> & messageCache)
-  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter, messageCache)
+                                         const CountryParentNameGetterFn & countryParentNameGetter)
+  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter)
 {
   m_dataSource.AddObserver(*this);
   InitRouter();
@@ -1123,7 +1109,27 @@ void RoutingTraffDecoder::OnMapRegistered(platform::LocalCountryFile const & loc
 {
   // World and WorldCoasts are not used, see InitRouter().
   if (!localFile.GetCountryName().starts_with(WORLD_FILE_NAME))
-    m_hasNewMaps = true;
+  {
+    std::lock_guard<std::mutex> lock(m_newMapsMutex);
+    m_newMaps.push_back(localFile.GetCountryFile());
+  }
+}
+
+void RoutingTraffDecoder::UpdateMaps()
+{
+  std::vector<platform::CountryFile> newMaps;
+  {
+    std::lock_guard<std::mutex> lock(m_newMapsMutex);
+    newMaps.swap(m_newMaps);
+  }
+  if (newMaps.empty())
+    return;
+
+  // The router and its tree of maps are only complete when created after all maps are registered.
+  m_router.reset();
+  for (auto const & countryFile : newMaps)
+    if (auto const mwmId = m_dataSource.GetMwmIdByCountryFile(countryFile); mwmId.GetInfo())
+      m_decodedLocations.OnMapRegistered(mwmId);
 }
 
 void RoutingTraffDecoder::ReleaseMapData()
@@ -1135,9 +1141,6 @@ void RoutingTraffDecoder::ReleaseMapData()
 
 bool RoutingTraffDecoder::InitRouter()
 {
-  // The router and its tree of maps are only complete when created after all maps are registered.
-  if (m_hasNewMaps.exchange(false))
-    m_router.reset();
   if (m_router)
     return true;
 
@@ -1572,6 +1575,7 @@ void RoutingTraffDecoder::DecodeLocationDirection(traffxml::TraffMessage & messa
                 "m. checkpoints:", checkpoints, "startDirection:", startDirection, "router name:", m_router->GetName()));
 
     // Run basic request.
+    ++m_calculatedRoutes;
     code = m_router->CalculateRoute(checkpoints, startDirection, adjustToPrevRoute,
                                     delegate, *route);
     m_router->SetGuides({});

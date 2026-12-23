@@ -408,7 +408,7 @@ struct TraffMessage
    *
    * @return The aggregated traffic impact, or `std::nullopt` if the message has no events with traffic impact.
    */
-  std::optional<TrafficImpact> GetTrafficImpact();
+  std::optional<TrafficImpact> GetTrafficImpact() const;
 
   /**
    * @brief Shifts timestamps to the present.
