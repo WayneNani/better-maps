@@ -152,6 +152,13 @@ void TrafficManager::SetEnabled(bool enabled)
       }
     }
     ChangeState(enabled ? TrafficState::Enabled : TrafficState::Disabled);
+    if (!enabled)
+    {
+      // Drape drops all colorings when traffic is disabled (see below).
+      m_drapeColoring.clear();
+      traffic::AllMwmTrafficInfo none;
+      m_routingSession.OnTrafficInfoUpdated(traffic::UpdateColorings(m_observerColoring, none));
+    }
   }
 
   m_drapeEngine.SafeCall(&df::DrapeEngine::EnableTraffic, enabled);
@@ -167,7 +174,6 @@ void TrafficManager::SetEnabled(bool enabled)
   else
   {
     Unsubscribe();
-    m_routingSession.OnTrafficInfoClear();
   }
 }
 
@@ -198,7 +204,11 @@ void TrafficManager::SetTrafficUpdateCallbackFn(TrafficUpdateCallbackFn && fn)
 
 void TrafficManager::SetDrapeEngine(ref_ptr<df::DrapeEngine> engine)
 {
+  std::lock_guard<std::mutex> lock(m_mutex);
   m_drapeEngine.Set(engine);
+  // A new engine does not know anything yet.
+  if (engine)
+    SendToDrape(m_drapeColoring);
 }
 
 void TrafficManager::SetCurrentDataVersion(int64_t dataVersion)
@@ -758,7 +768,7 @@ void TrafficManager::DecodeFirstMessage()
    *      traffic impact are unchanged or have worsened) – for this purpose, closure is considered
    *      lower than any other speed group
    *  In this case, run:
-   *      traffxml::MergeGlobalSimpleColoring(message.m_decoded, m_allMwmColoring);
+   *      traffxml::MergeGlobalSimpleColoring(message.m_decoded, globalColoring);
    *  Otherwise, set a flag indicating we need to process coloring in full.
    */
 }
@@ -981,95 +991,67 @@ void TrafficManager::OnTrafficDataUpdate()
   LOG(LINFO, ("Announcing traffic update, notifyDrape:", notifyDrape, "notifyObserver:", notifyObserver));
 
   /*
+   * Keep the lock until everything is sent: this method can run on multiple threads, and updates must arrive in the
+   * order in which they were calculated. Sending is just posting messages.
+   */
+  std::lock_guard<std::mutex> lock(m_mutex);
+  // Disabled in the meantime, i.e. SetEnabled() has already taken back everything.
+  if (!IsEnabled())
+    return;
+
+  /*
    * TODO introduce a flag to indicate we need to fully reprocess coloring, skip if it is false.
    * The flag would get set when messages get deleted (including any clear/purge operations),
    * or when a new message is added without indicating a simplified update in `DecodeFirstMessage()`.
    * When we reprocess coloring in full (the block below), reset this flag.
    */
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
+  traffic::TrafficInfo::GlobalColoring globalColoring;
+  for (auto const & [id, message] : m_messageCache)
+    traffxml::MergeGlobalSimpleColoring(message.m_decoded, message.GetCondition(), globalColoring);
 
-    m_allMwmColoring.clear();
-    for (const auto & [id, message] : m_messageCache)
-      traffxml::MergeGlobalSimpleColoring(message.m_decoded, message.GetCondition(), m_allMwmColoring);
+  traffic::AllMwmTrafficInfo updated;
+  for (auto & [mwmId, coloring] : globalColoring)
+    // The MWM may have been deleted or replaced after decoding.
+    if (mwmId.IsAlive() && !mwmId.GetInfo()->GetCountryName().starts_with(WORLD_FILE_NAME))
+      updated.emplace(mwmId, std::make_shared<traffic::TrafficInfo::Coloring const>(std::move(coloring)));
+
+  if (notifyDrape)
+  {
+    auto const changes = traffic::UpdateColorings(m_drapeColoring, updated);
+    LOG(LINFO, ("New coloring of", changes.size(), "MWMs for Drape,", updated.size(), "MWMs with traffic"));
+    SendToDrape(changes);
+    m_lastDrapeUpdate = steady_clock::now();
   }
 
-  /*
-   * Much of this code is copied and pasted together from old MWM code, with some minor adaptations:
-   *
-   * ForEachMwm (not the body) is from RequestTrafficData() (now RequestTrafficSubscription()),
-   * modification: cycle over all MWMs (active or not).
-   * Handling dead MWMs and traffic cache lookup is original code.
-   * TrafficInfo construction is taken fron ThreadRoutine(), with modifications (different constructor).
-   * The remainder of the loop is from OnTrafficDataResponse(traffic::TrafficInfo &&), with some modifications
-   * (removed CacheEntry logic; deciding whether to notify a component and managing timestamps is original code).
-   * Existing coloring deletion (if there is no new coloring) is original code.
-   */
-  ForEachMwm([this, notifyDrape, notifyObserver](std::shared_ptr<MwmInfo> info) {
-    std::lock_guard<std::mutex> lock(m_mutex);
+  if (notifyObserver)
+  {
+    auto changes = traffic::UpdateColorings(m_observerColoring, updated);
+    LOG(LINFO, ("New coloring of", changes.size(), "MWMs for routing"));
+    m_routingSession.OnTrafficInfoUpdated(std::move(changes));
+    m_lastObserverUpdate = steady_clock::now();
+  }
+}
 
-    if (info->GetCountryName().starts_with(WORLD_FILE_NAME))
-      return;
-
-    MwmSet::MwmId const mwmId(info);
-
-    auto tcit = m_allMwmColoring.find(mwmId);
-    if (!mwmId.IsAlive())
+void TrafficManager::SendToDrape(traffic::AllMwmTrafficInfo const & changes)
+{
+  for (auto const & [mwmId, coloring] : changes)
+  {
+    /*
+     * TODO calling ClearTrafficCache before UpdateTraffic is a workaround for a bug in the
+     * Drape engine: some segments found in the old coloring but not in the new one may get
+     * left behind. This was not a problem for MapsWithMe as the set of segments never
+     * changed, but is an issue wherever the segment set is dynamic. Workaround is to clear
+     * before sending an update. Ultimately, the processing logic for UpdateTraffic needs to
+     * be fixed.
+     * See https://codeberg.org/comaps/comaps/issues/5515
+     */
+    m_drapeEngine.SafeCall(&df::DrapeEngine::ClearTrafficCache, static_cast<MwmSet::MwmId const &>(mwmId));
+    if (coloring)
     {
-      // MWM was deleted or replaced during decoding
-      if (tcit != m_allMwmColoring.end())
-        m_allMwmColoring.erase(tcit);
-      return;
+      traffic::TrafficInfo const info(mwmId, traffic::TrafficInfo::Coloring(*coloring));
+      m_drapeEngine.SafeCall(&df::DrapeEngine::UpdateTraffic, info);
     }
-    if (tcit != m_allMwmColoring.end())
-    {
-      traffic::TrafficInfo::Coloring coloring = tcit->second;
-      LOG(LINFO, ("Setting new coloring for", mwmId, "with", coloring.m_unconditional.size(),
-          "unconditional entries,", coloring.m_conditional.size(), "conditions"));
-      traffic::TrafficInfo info(mwmId, std::move(coloring));
-
-      if (notifyDrape)
-      {
-        /*
-         * TODO calling ClearTrafficCache before UpdateTraffic is a workaround for a bug in the
-         * Drape engine: some segments found in the old coloring but not in the new one may get
-         * left behind. This was not a problem for MapsWithMe as the set of segments never
-         * changed, but is an issue wherever the segment set is dynamic. Workaround is to clear
-         * before sending an update. Ultimately, the processing logic for UpdateTraffic needs to
-         * be fixed.
-         * See https://codeberg.org/comaps/comaps/issues/5515
-         */
-        m_drapeEngine.SafeCall(&df::DrapeEngine::ClearTrafficCache,
-                               static_cast<MwmSet::MwmId const &>(mwmId));
-        m_drapeEngine.SafeCall(&df::DrapeEngine::UpdateTraffic,
-                               static_cast<traffic::TrafficInfo const &>(info));
-        m_lastDrapeUpdate = steady_clock::now();
-      }
-
-      if (notifyObserver)
-      {
-        // Update traffic colors for routing.
-        m_routingSession.OnTrafficInfoAdded(std::move(info));
-        m_lastObserverUpdate = steady_clock::now();
-      }
-    }
-    else
-    {
-      if (notifyDrape)
-      {
-        m_drapeEngine.SafeCall(&df::DrapeEngine::ClearTrafficCache,
-                               static_cast<MwmSet::MwmId const &>(mwmId));
-        m_lastDrapeUpdate = steady_clock::now();
-      }
-
-      if (notifyObserver)
-      {
-        // Update traffic colors for routing.
-        m_routingSession.OnTrafficInfoRemoved(mwmId);
-        m_lastObserverUpdate = steady_clock::now();
-      }
-    }
-  });
+  }
 }
 
 void TrafficManager::GetActiveMwms(std::set<MwmSet::MwmId> & activeMwms)

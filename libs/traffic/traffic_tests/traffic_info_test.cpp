@@ -166,4 +166,42 @@ UNIT_TEST(TrafficInfo_UpdateTrafficData)
     TEST_EQUAL(info.GetSpeedGroup(keys[i]), values2[i], ());
 }
 */
+
+UNIT_TEST(UpdateColorings_OnlyChanges)
+{
+  TestMwmSet mwmSet;
+  auto const a = mwmSet.Register(platform::LocalCountryFile::MakeForTesting("a")).first;
+  auto const b = mwmSet.Register(platform::LocalCountryFile::MakeForTesting("b")).first;
+  auto const c = mwmSet.Register(platform::LocalCountryFile::MakeForTesting("c")).first;
+
+  auto const now = IsoTime::Now();
+  auto const make = [&now](SpeedGroup unconditional, SpeedGroup conditional)
+  {
+    auto coloring = make_shared<TrafficInfo::Coloring>();
+    coloring->m_unconditional[{1, 0, 0}] = unconditional;
+    coloring->m_conditional[Condition(now, {})][{2, 0, 0}] = conditional;
+    return coloring;
+  };
+
+  AllMwmTrafficInfo current;
+  AllMwmTrafficInfo updated = {{a, make(SpeedGroup::G1, SpeedGroup::G2)}, {b, make(SpeedGroup::G1, SpeedGroup::G2)}};
+  auto changes = UpdateColorings(current, updated);
+  TEST_EQUAL(changes.size(), 2, ());
+  TEST_EQUAL(current.size(), 2, ());
+  auto const unchanged = current[a];
+
+  // Equal contents, but new objects.
+  updated = {{a, make(SpeedGroup::G1, SpeedGroup::G2)}, {b, make(SpeedGroup::G1, SpeedGroup::G2)}};
+  TEST(UpdateColorings(current, updated).empty(), ());
+  TEST_EQUAL(updated[a], unchanged, ("the data is shared"));
+
+  // One changed (just a condition), one removed, one added.
+  updated = {{b, make(SpeedGroup::G1, SpeedGroup::TempBlock)}, {c, make(SpeedGroup::G1, SpeedGroup::G2)}};
+  changes = UpdateColorings(current, updated);
+  TEST_EQUAL(changes.size(), 3, ());
+  TEST(changes[a] == nullptr, ());
+  TEST_EQUAL(changes[b], updated[b], ());
+  TEST_EQUAL(changes[c], updated[c], ());
+  TEST(current == updated, ());
+}
 }  // namespace traffic

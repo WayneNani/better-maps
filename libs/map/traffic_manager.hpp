@@ -460,8 +460,9 @@ private:
   /**
    * @brief Processes new traffic data.
    *
-   * The new per-MWM colorings (preprocessed traffic information) are taken from `m_allMmColoring`.
-   * `m_allMwmColoring` is rebuilt from per-message colorings in `m_messageCache` as needed.
+   * The new per-MWM colorings (preprocessed traffic information) are rebuilt from per-message
+   * colorings in `m_messageCache`. The Drape engine and the traffic observer are notified only of
+   * those MWMs whose coloring has changed since they were last notified.
    *
    * This method is normally called from the traffic worker thread. Test tools may also call it from
    * other threads.
@@ -543,21 +544,14 @@ private:
    */
   void Resume();
 
-  template <class F>
-  void ForEachMwm(F && f) const
-  {
-    std::vector<std::shared_ptr<MwmInfo>> allMwmInfo;
-    m_dataSource.GetMwmsInfo(allMwmInfo);
-    std::for_each(allMwmInfo.begin(), allMwmInfo.end(), std::forward<F>(f));
-  }
-
-  template <class F>
-  void ForEachActiveMwm(F && f) const
-  {
-    std::set<MwmSet::MwmId> activeMwms;
-    UniteActiveMwms(activeMwms);
-    std::for_each(activeMwms.begin(), activeMwms.end(), std::forward<F>(f));
-  }
+  /**
+   * @brief Sends new colorings to the Drape engine.
+   *
+   * The caller must hold `m_mutex`.
+   *
+   * @param changes The colorings to send, an empty pointer removes the coloring of the MWM.
+   */
+  void SendToDrape(traffic::AllMwmTrafficInfo const & changes);
 
   /**
    * @brief Whether updates to the observer are currently inhibited.
@@ -604,7 +598,7 @@ private:
    * `m_routingSession` methods which query the state may only be called from the GUI thread,
    * therefore we are caching this value when we get notified of a change.
    */
-  routing::SessionState m_routingSessionState = routing::SessionState::NoValidRoute;
+  std::atomic<routing::SessionState> m_routingSessionState = routing::SessionState::NoValidRoute;
 
   df::DrapeEngineSafePtr m_drapeEngine;
   std::atomic<int64_t> m_currentDataVersion;
@@ -772,13 +766,16 @@ private:
   std::unique_ptr<traffxml::DefaultTraffDecoder> m_traffDecoder;
 
   /**
-   * @brief Map between MWM IDs and their colorings.
+   * @brief The colorings the Drape engine and the traffic observer know about.
    *
-   * Threads must lock `m_mutex` before accessing `m_allMwmColoring`, as access can happen from
+   * They are updated at different intervals. Colorings which are equal in both share their data.
+   *
+   * Threads must lock `m_mutex` before accessing these members, as access can happen from
    * multiple threads (messages are added by the worker thread, `Clear()` can be called from the UI
    * thread).
    */
-  std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> m_allMwmColoring;
+  traffic::AllMwmTrafficInfo m_drapeColoring;
+  traffic::AllMwmTrafficInfo m_observerColoring;
 
   /**
    * @brief Callback function which gets called on traffic updates.

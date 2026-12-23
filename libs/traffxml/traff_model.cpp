@@ -208,12 +208,12 @@ void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta,
                                traffic::TrafficInfo::GlobalColoring & target)
 {
   // for each mwm in delta
-  for (auto [mwmId, deltaSimpleColoring] : delta)
+  for (auto const & [mwmId, deltaSimpleColoring] : delta)
   {
     traffic::TrafficInfo::Coloring & targetColoring = target[mwmId];
     traffic::TrafficInfo::SimpleColoring & targetSimpleColoring =
         condition ? targetColoring.m_conditional[condition.value()] : targetColoring.m_unconditional;
-    for (auto [rsid, sg] : deltaSimpleColoring)
+    for (auto const & [rsid, sg] : deltaSimpleColoring)
       // if target[mwm] contains segment
       if (auto c_it = targetSimpleColoring.find(rsid) ; c_it != targetSimpleColoring.end())
         targetSimpleColoring[rsid] = traffic::MergeSpeedGroups(sg, c_it->second);

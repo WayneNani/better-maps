@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -65,6 +66,7 @@ public:
   bool IsTrueDuring(IsoTime const & start, IsoTime const & end) const;
 
   bool operator< (const Condition & rhs) const;
+  bool operator==(Condition const & rhs) const = default;
 };
 
 /**
@@ -200,6 +202,8 @@ public:
      */
     ConditionalColoring m_conditional;
 
+    bool operator==(Coloring const & rhs) const = default;
+
     /**
      * @brief Returns the point in time at which the next condition in this instance changes.
      *
@@ -320,14 +324,31 @@ private:
   int64_t m_currentDataVersion = 0;
 };
 
+/**
+ * @brief Colorings of all MWMs, or changes to them. In the latter case, an empty pointer means that the coloring of the
+ * MWM was removed.
+ */
+using AllMwmTrafficInfo = std::map<MwmSet::MwmId, std::shared_ptr<TrafficInfo::Coloring const>>;
+
+/**
+ * @brief Replaces the colorings in `current` with those in `updated`.
+ *
+ * Colorings which are equal in both share their data afterwards.
+ *
+ * @return What has changed: the new coloring of MWMs which are new or whose coloring is different, and an empty pointer
+ * for MWMs which are no longer present.
+ */
+AllMwmTrafficInfo UpdateColorings(AllMwmTrafficInfo & current, AllMwmTrafficInfo & updated);
+
 class TrafficObserver
 {
 public:
   virtual ~TrafficObserver() = default;
 
-  virtual void OnTrafficInfoClear() = 0;
-  virtual void OnTrafficInfoAdded(traffic::TrafficInfo && info) = 0;
-  virtual void OnTrafficInfoRemoved(MwmSet::MwmId const & mwmId) = 0;
+  /**
+   * @brief Called with all changes of one update, see `UpdateColorings()`. Can be called on any thread.
+   */
+  virtual void OnTrafficInfoUpdated(AllMwmTrafficInfo && changes) = 0;
 };
 
 std::string DebugPrint(TrafficInfo::RoadSegmentId const & id);

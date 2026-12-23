@@ -2008,6 +2008,8 @@ RouterResultCode IndexRouter::RedressRoute(vector<Segment> const & segments, bas
   }
 #endif
 
+  std::set<std::string> countries;
+  NumMwmId lastMwmId = kFakeNumMwmId;
   for (auto & routeSegment : route.GetRouteSegments())
   {
     auto & segment = routeSegment.GetSegment();
@@ -2035,7 +2037,14 @@ RouterResultCode IndexRouter::RedressRoute(vector<Segment> const & segments, bas
     /// speed_camera_notifications_tests.cpp
     if (!segment.IsRealSegment())
       starter.ConvertToReal(segment);
+
+    if (auto const mwmId = segment.GetMwmId(); mwmId != lastMwmId && mwmId != kFakeNumMwmId)
+    {
+      countries.insert(m_numMwmIds->GetFile(mwmId).GetName());
+      lastMwmId = mwmId;
+    }
   }
+  route.SetCountries(std::move(countries));
 
   vector<platform::CountryFile> speedCamProhibited;
   FillSpeedCamProhibitedMwms(segments, speedCamProhibited);

@@ -23,6 +23,9 @@
 #include "base/logging.hpp"
 #include "base/math.hpp"
 
+#include <algorithm>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace
@@ -1060,51 +1063,46 @@ bool RoutingSession::GetRouteAltitudesAndDistancesM(std::vector<double> & routeS
   return true;
 }
 
-void RoutingSession::OnTrafficInfoClear()
+void RoutingSession::OnTrafficInfoUpdated(AllMwmTrafficInfo && changes)
+{
+  if (changes.empty())
+    return;
+
+  // One task for everything: each rebuild cancels the previous one.
+  GetPlatform().RunTask(Platform::Thread::Gui, [this, changes = std::move(changes)]()
+  {
+    for (auto const & [mwmId, coloring] : changes)
+    {
+      if (coloring)
+        Set(mwmId, coloring);
+      else
+        Remove(mwmId);
+    }
+    if (IsRouteAffected(changes))
+      RebuildRouteOnTrafficUpdate();
+  });
+}
+
+bool RoutingSession::IsRouteAffected(AllMwmTrafficInfo const & changes) const
 {
   CHECK_THREAD_CHECKER(m_threadChecker, ());
-  Clear();
-  RebuildRouteOnTrafficUpdate();
-}
+  if (!IsActive())
+    return false;
 
-void RoutingSession::OnTrafficInfoAdded(TrafficInfo && info)
-{
-  // Create a shared copy of the coloring in `info` and post it
-  TrafficInfo::Coloring const & fullColoring = info.GetColoring();
-  auto coloring = std::make_shared<TrafficInfo::Coloring>();
-  for (auto const & kv : fullColoring.m_unconditional)
-  {
-    ASSERT_NOT_EQUAL(kv.second, SpeedGroup::Unknown, ());
-    coloring->m_unconditional.insert(kv);
-  }
+  // The router works with the traffic from when it was started, and it is not known yet where the route will go.
+  if (IsBuilding())
+    return true;
 
-  for (auto const & [condition, conditionalColoring] : fullColoring.m_conditional)
-    for (auto const & kv : conditionalColoring)
-    {
-      ASSERT_NOT_EQUAL(kv.second, SpeedGroup::Unknown, ());
-      coloring->m_conditional[condition].insert(kv);
-    }
+  // Besides the maps of the route itself, those which the router considered to be on the way.
+  std::set<std::string> countries;
+  if (m_router)
+    m_router->GetAllRegions(countries);
+  countries.insert(m_route->GetCountries().begin(), m_route->GetCountries().end());
+  if (countries.empty())
+    return true;
 
-  /*
-   * Note: `coloring` is not guaranteed to be valid after the call to `RunTask()`, do not use it after
-   * posting the task.
-   */
-  auto const mwmId = info.GetMwmId();
-  GetPlatform().RunTask(Platform::Thread::Gui, [this, mwmId, coloring]()
-  {
-    Set(mwmId, coloring);
-    RebuildRouteOnTrafficUpdate();
-  });
-}
-
-void RoutingSession::OnTrafficInfoRemoved(MwmSet::MwmId const & mwmId)
-{
-  GetPlatform().RunTask(Platform::Thread::Gui, [this, mwmId]()
-  {
-    CHECK_THREAD_CHECKER(m_threadChecker, ());
-    Remove(mwmId);
-    RebuildRouteOnTrafficUpdate();
-  });
+  return std::any_of(changes.begin(), changes.end(), [&countries](auto const & change)
+  { return countries.contains(change.first.GetInfo()->GetCountryName()); });
 }
 
 void RoutingSession::CopyTraffic(traffic::AllMwmTrafficInfo & trafficColoring) const

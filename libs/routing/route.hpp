@@ -500,6 +500,10 @@ public:
   /// Get absent file list of a routing files for shortest path finding.
   std::set<std::string> const & GetAbsentCountries() const { return m_absentCountries; }
 
+  /// Names of the countries (maps) the route passes through. Empty if the router does not know them.
+  void SetCountries(std::set<std::string> && countries) { m_countries = std::move(countries); }
+  std::set<std::string> const & GetCountries() const { return m_countries; }
+
   inline void SetRoutingSettings(RoutingSettings const & routingSettings) { m_routingSettings = routingSettings; }
 
   // Subroute interface.
@@ -572,6 +576,7 @@ private:
   FollowedPolyline m_poly;
 
   std::set<std::string> m_absentCountries;
+  std::set<std::string> m_countries;
   std::vector<RouteSegment> m_routeSegments;
   // |m_haveAltitudes| is true if and only if all route points have altitude information.
   bool m_haveAltitudes = false;

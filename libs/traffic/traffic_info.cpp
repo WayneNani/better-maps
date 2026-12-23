@@ -282,4 +282,22 @@ string DebugPrint(TrafficInfo::RoadSegmentId const & id)
       << " fid = " << id.m_fid << " idx = " << id.m_idx << " dir = " << dir << " ]";
   return oss.str();
 }
+
+AllMwmTrafficInfo UpdateColorings(AllMwmTrafficInfo & current, AllMwmTrafficInfo & updated)
+{
+  AllMwmTrafficInfo changes;
+  for (auto & [mwmId, coloring] : updated)
+  {
+    auto const it = current.find(mwmId);
+    if (it != current.end() && (it->second == coloring || *it->second == *coloring))
+      coloring = it->second;
+    else
+      changes.emplace(mwmId, coloring);
+  }
+  for (auto const & [mwmId, coloring] : current)
+    if (!updated.contains(mwmId))
+      changes.emplace(mwmId, nullptr);
+  current = updated;
+  return changes;
+}
 }  // namespace traffic

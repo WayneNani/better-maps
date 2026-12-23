@@ -35,6 +35,7 @@ target_link_libraries(${PROJECT_NAME}
     kml
     map
     platform
+    platform_tests_support
     search
     search_tests_support
     storage
