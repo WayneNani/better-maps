@@ -429,6 +429,13 @@ private:
   void DecodeFirstMessage();
 
   /**
+   * @brief Releases the map data the decoder keeps for the next message.
+   *
+   * Must be called on the traffic worker thread, without holding `m_mutex`.
+   */
+  void ReleaseMapData();
+
+  /**
    * @brief Event loop for the traffic worker thread.
    *
    * This method runs an event loop, which blocks until woken up or a timeout equivalent to the

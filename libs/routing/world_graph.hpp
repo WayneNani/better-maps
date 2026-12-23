@@ -70,6 +70,8 @@ public:
 
   // Clear memory used by loaded graphs.
   virtual void ClearCachedGraphs() = 0;
+  /// The number of index graphs in memory (0 if unknown).
+  virtual size_t GetCachedGraphsCount() const { return 0; }
   virtual void SetMode(WorldGraphMode mode) = 0;
   virtual WorldGraphMode GetMode() const = 0;
 

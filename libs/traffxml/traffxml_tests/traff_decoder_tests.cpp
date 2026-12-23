@@ -205,4 +205,62 @@ UNIT_CLASS_TEST(DecoderTest, TraffDecoder_ManyMessages)
               timer.ElapsedMilliseconds(), "ms, hash", hash));
   TEST_GREATER(decoded, messages.size() * 3 / 4, ());
 }
+
+// The graphs of the maps are kept for the next message, but not longer.
+UNIT_CLASS_TEST(DecoderTest, TraffDecoder_KeepsAndReleasesGraphs)
+{
+  if (!RegisterMap("Germany_Berlin"))
+    return;
+  auto const message =
+      MakeMessage("1", {52.473796, 13.352521}, {52.470269, 13.374053}, "A 100", traffxml::EventType::CongestionQueue);
+  auto const mapInfo = m_dataSource.GetMwmIdByCountryFile(platform::CountryFile("Germany_Berlin")).GetInfo();
+
+  auto first = message;
+  m_decoder->DecodeMessage(first);
+  TEST(!first.m_decoded.empty(), ());
+  TEST_EQUAL(m_decoder->GetKeptGraphsCount(), 1, ());
+
+  // Same result with the graphs of the previous message.
+  auto second = message;
+  m_decoder->DecodeMessage(second);
+  TEST(second.m_decoded == first.m_decoded, ());
+
+  // A map can only be closed after it was released.
+  m_dataSource.DeregisterMap(platform::CountryFile("Germany_Berlin"));
+  TEST_EQUAL(mapInfo->GetStatus(), MwmInfo::STATUS_MARKED_TO_DEREGISTER, ());
+  m_decoder->ReleaseMapData();
+  TEST_EQUAL(m_decoder->GetKeptGraphsCount(), 0, ());
+  TEST_EQUAL(mapInfo->GetStatus(), MwmInfo::STATUS_DEREGISTERED, ());
+
+  auto withoutMap = message;
+  m_decoder->DecodeMessage(withoutMap);
+  TEST(withoutMap.m_decoded.empty(), ());
+}
+
+// Maps are updated and deleted while the queue is being processed.
+UNIT_CLASS_TEST(DecoderTest, TraffDecoder_MapReplacedWhileInUse)
+{
+  if (!RegisterMap("Germany_Berlin"))
+    return;
+  auto const message =
+      MakeMessage("1", {52.473796, 13.352521}, {52.470269, 13.374053}, "A 100", traffxml::EventType::CongestionQueue);
+  auto const oldInfo = m_dataSource.GetMwmIdByCountryFile(platform::CountryFile("Germany_Berlin")).GetInfo();
+  auto first = message;
+  m_decoder->DecodeMessage(first);
+  TEST(!first.m_decoded.empty(), ());
+
+  m_dataSource.DeregisterMap(platform::CountryFile("Germany_Berlin"));
+  TEST_EQUAL(oldInfo->GetStatus(), MwmInfo::STATUS_MARKED_TO_DEREGISTER, ());
+  auto withoutMap = message;
+  m_decoder->DecodeMessage(withoutMap);
+  TEST(withoutMap.m_decoded.empty(), ());
+  TEST_EQUAL(oldInfo->GetStatus(), MwmInfo::STATUS_DEREGISTERED, ("the next message releases the old map"));
+
+  TEST(RegisterMap("Germany_Berlin"), ());
+  auto second = message;
+  m_decoder->DecodeMessage(second);
+  TEST_EQUAL(second.m_decoded.size(), 1, ());
+  TEST(second.m_decoded.begin()->first.IsAlive(), ());
+  TEST(second.m_decoded.begin()->second == first.m_decoded.begin()->second, ());
+}
 }  // namespace traff_decoder_tests

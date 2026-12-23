@@ -24,6 +24,7 @@
 
 #include "storage/country_info_getter.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -71,6 +72,14 @@ public:
    * @param message The message to decode.
    */
   void DecodeMessage(traffxml::TraffMessage & message);
+
+  /**
+   * @brief Releases map data which is kept in order to decode the next message faster.
+   *
+   * To be called on the same thread as `DecodeMessage()`, as soon as no more messages are waiting: the data takes a lot
+   * of memory, and maps which were deleted or replaced remain open until then.
+   */
+  virtual void ReleaseMapData() {}
 
 protected:
   /**
@@ -449,6 +458,8 @@ public:
 
   /**
    * @brief Called when a map is registered for the first time and can be used.
+   *
+   * This can happen on any thread. The map is taken into account when the next message is decoded.
    */
   void OnMapRegistered(platform::LocalCountryFile const & localFile) override;
 
@@ -458,6 +469,11 @@ public:
    * This implementation does nothing, as `NumMwmIds` does not support removal.
    */
   virtual void OnMapDeregistered(platform::LocalCountryFile const & /* localFile */) override {}
+
+  void ReleaseMapData() override;
+
+  /// The number of road graphs in memory.
+  size_t GetKeptGraphsCount() const { return m_router ? m_router->GetKeptGraphsCount() : 0; }
 
   /**
    * @brief Retrieves the `FeatureInfo` structure for a segment.
@@ -475,9 +491,9 @@ public:
    * @brief Retrieves the `FeatureInfo` structure for a segment.
    *
    * @param segment The segment for which to retrieve data.
-   * @return The `FeatureInfo` structure, or `std::nullopt` if the segment is not found.
+   * @return The `FeatureInfo` structure, or `nullptr` if the segment is not found. Valid until the next message.
    */
-  std::optional<FeatureInfo> GetFeatureInfo(routing::Segment const & segment);
+  FeatureInfo const * GetFeatureInfo(routing::Segment const & segment) const;
 
   /**
    * @brief Determines the penalty factor bases on how highway attributes match.
@@ -554,8 +570,8 @@ protected:
    * construct a router without maps results in a crash, hence we check for maps and exit with an
    * error if we have none). It can be repeated any time.
    *
-   * Attempting to initialize a router which has already been succesfully initialized is a no-op. It
-   * will be reported as success.
+   * Attempting to initialize a router which has already been succesfully initialized is a no-op,
+   * unless new maps were registered in the meantime. It will be reported as success.
    *
    * @return true if successful, false if not.
    */
@@ -707,15 +723,12 @@ private:
                                   std::map<m2::PointD, double> & junctions);
 
   /**
-   * @brief Mutex for access to shared members.
+   * @brief Whether maps were registered since the router was created.
    *
-   * This is to prevent adding newly-registered maps while the router is in use.
-   *
-   * @todo As per the `MwmSet::Observer` documentation, implementations should be quick and lean,
-   * as they may be called from any thread. Locking a mutex may be in conflict with this, as it may
-   * mean locking up the caller while a location is being decoded.
+   * The router has to be created again then, it does not support adding maps. This is the only member which is accessed
+   * by other threads than the one which decodes messages: the observer must not wait until a message is decoded.
    */
-  std::mutex m_mutex;
+  std::atomic<bool> m_hasNewMaps = false;
 
   std::shared_ptr<routing::NumMwmIds> m_numMwmIds = std::make_shared<routing::NumMwmIds>();
   std::unique_ptr<RoutingTraffDecoder::DecoderRouter> m_router;

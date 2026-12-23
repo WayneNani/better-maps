@@ -122,6 +122,20 @@ public:
   bool FindClosestProjectionToRoad(m2::PointD const & point, m2::PointD const & direction, double radius,
                                    EdgeProj & proj) override;
 
+  /**
+   * @brief Keeps the graphs of the maps between calls of `CalculateRoute()`.
+   *
+   * Loading them takes most of the time of a short route, i.e. this is for many short routes in a row. The caller must
+   * call `ReleaseGraphs()` when it is done: the graphs take a lot of memory, and the maps cannot be closed before.
+   * Nothing is kept if a route needed more than `maxGraphs` graphs, or if the maps have changed.
+   *
+   * @param maxGraphs The maximum number of graphs to keep, 0 to keep none (the default).
+   */
+  void KeepGraphs(size_t maxGraphs) { m_maxKeptGraphs = maxGraphs; }
+  void ReleaseGraphs();
+  /// The number of graphs which are kept at the moment.
+  size_t GetKeptGraphsCount() const;
+
   bool GetBestOutgoingEdges(m2::PointD const & checkpoint, WorldGraph & graph, std::vector<Edge> & edges);
 
   VehicleType GetVehicleType() const { return m_vehicleType; }
@@ -429,5 +443,9 @@ private:
 
   std::shared_ptr<ServerRouteSource> m_serverRouteSource;
   ServerRoutingStats m_serverStats;
+
+  size_t m_maxKeptGraphs = 0;
+  // Refers to handles in m_dataSource.
+  std::shared_ptr<WorldGraph> m_keptGraph;
 };
 }  // namespace routing

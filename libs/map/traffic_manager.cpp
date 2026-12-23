@@ -783,7 +783,10 @@ void TrafficManager::ThreadRoutine()
   while (WaitForRequest())
   {
     if (!IsEnabled() || IsPausedAndNotRouting())
+    {
+      ReleaseMapData();
       continue;
+    }
 
     /*
      * Whether to call OnTrafficDataUpdate() at the end of the current round.
@@ -827,6 +830,15 @@ void TrafficManager::ThreadRoutine()
     // decode one message and add it to the cache
     DecodeFirstMessage();
 
+    // The decoder keeps map data for the next message. Do not hold on to it while waiting.
+    bool isWaiting = false;
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      isWaiting = m_feedQueue.empty() || !IsEnabled() || IsPausedAndNotRouting();
+    }
+    if (isWaiting)
+      ReleaseMapData();
+
     // set new coloring for MWMs
     // `m_mutex` is obtained inside the method, no need to do it here
     if (hasUpdates)
@@ -845,7 +857,20 @@ void TrafficManager::ThreadRoutine()
     if (rerenderNeeded)
       Rerender();
   }
+  ReleaseMapData();
   Unsubscribe();
+}
+
+void TrafficManager::ReleaseMapData()
+{
+  traffxml::TraffDecoder * decoder = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    decoder = m_traffDecoder.get();
+  }
+  // The decoder is only used by the worker thread, and lives as long as this instance.
+  if (decoder)
+    decoder->ReleaseMapData();
 }
 
 bool TrafficManager::WaitForRequest()

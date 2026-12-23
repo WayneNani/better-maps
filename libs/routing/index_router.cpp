@@ -332,7 +332,19 @@ void IndexRouter::ClearState()
 {
   m_roadGraph.ClearState();
   m_directionsEngine->Clear();
-  m_dataSource.FreeHandles();
+  if (!m_keptGraph)
+    m_dataSource.FreeHandles();
+}
+
+void IndexRouter::ReleaseGraphs()
+{
+  m_keptGraph.reset();
+  ClearState();
+}
+
+size_t IndexRouter::GetKeptGraphsCount() const
+{
+  return m_keptGraph ? m_keptGraph->GetCachedGraphsCount() : 0;
 }
 
 bool IndexRouter::FindClosestProjectionToRoad(m2::PointD const & point, m2::PointD const & direction, double radius,
@@ -387,7 +399,14 @@ RouterResultCode IndexRouter::CalculateRoute(Checkpoints const & checkpoints, m2
 
   try
   {
-    SCOPE_GUARD(featureRoadGraphClear, [this] { ClearState(); });
+    bool isFinished = false;
+    SCOPE_GUARD(featureRoadGraphClear, [&]
+    {
+      // An exception may have left the graphs incomplete.
+      if (!isFinished || GetKeptGraphsCount() > m_maxKeptGraphs)
+        m_keptGraph.reset();
+      ClearState();
+    });
 
     if (adjustToPrevRoute && m_lastRoute && m_lastFakeEdges && finalPoint == m_lastRoute->GetFinish())
     {
@@ -397,14 +416,19 @@ RouterResultCode IndexRouter::CalculateRoute(Checkpoints const & checkpoints, m2
       {
         auto const code = AdjustRoute(checkpoints, startDirection, delegate, route);
         if (code != RouterResultCode::RouteNotFound)
+        {
+          isFinished = true;
           return code;
+        }
 
         LOG(LWARNING, ("Can't adjust route, do full rebuild, prev start:", mercator::ToLatLon(m_lastRoute->GetStart()),
                        "start:", mercator::ToLatLon(startPoint), "finish:", mercator::ToLatLon(finalPoint)));
       }
     }
 
-    return DoCalculateRoute(checkpoints, startDirection, delegate, route);
+    auto const code = DoCalculateRoute(checkpoints, startDirection, delegate, route);
+    isFinished = true;
+    return code;
   }
   catch (RootException const & e)
   {
@@ -580,7 +604,22 @@ RouterResultCode IndexRouter::DoCalculateRoute(Checkpoints const & checkpoints, 
     return RouterResultCode::NeedMoreMaps;
 
   TrafficStash::Guard guard(m_trafficStash);
-  unique_ptr<WorldGraph> graph = MakeWorldGraph();
+
+  if (m_keptGraph && !m_dataSource.AreHandlesUpToDate())
+    ReleaseGraphs();
+  shared_ptr<WorldGraph> graph = m_keptGraph;
+  if (graph)
+  {
+    // The state of a new graph.
+    graph->SetMode(WorldGraphMode::NoLeaps);
+    graph->DropAStarParents();
+  }
+  else
+  {
+    graph = MakeWorldGraph();
+    if (m_maxKeptGraphs > 0)
+      m_keptGraph = graph;
+  }
 
   vector<Segment> segments;
 
