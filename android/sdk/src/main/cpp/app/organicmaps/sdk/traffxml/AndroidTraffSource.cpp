@@ -1,8 +1,32 @@
 #include "AndroidTraffSource.hpp"
 
+#include "app/organicmaps/sdk/core/ScopedLocalRef.hpp"
 #include "app/organicmaps/sdk/core/jni_helper.hpp"
 
+#include "base/logging.hpp"
+
 namespace traffxml {
+namespace
+{
+/**
+ * Calls a Java method which should not throw. If it does nevertheless, log and carry on without this source: most of
+ * the calls are made on a worker thread, and the settings are stored, i.e. aborting would mean a crash at every start.
+ */
+template <typename... Args>
+void CallVoid(JNIEnv * env, jobject object, jmethodID method, Args... args)
+{
+  if (!object)
+    return;
+  env->CallVoidMethod(object, method, args...);
+  if (env->ExceptionCheck())
+  {
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+    LOG(LWARNING, ("Exception in TraFF source"));
+  }
+}
+}  // namespace
+
 void AndroidTraffSourceV0_7::Create(TraffSourceManager & manager)
 {
   std::unique_ptr<AndroidTraffSourceV0_7> source = std::unique_ptr<AndroidTraffSourceV0_7>(new AndroidTraffSourceV0_7(manager));
@@ -24,6 +48,7 @@ AndroidTraffSourceV0_7::AndroidTraffSourceV0_7(TraffSourceManager & manager)
       implClass, implConstructor, android::Platform::Instance().GetContext(), nativeManager);
 
   m_implObject = env->NewGlobalRef(implObject);
+  env->DeleteLocalRef(implObject);
 
   m_subscribeImpl = jni::GetMethodID(env, m_implObject, "subscribe", "(Ljava/lang/String;)V");
   m_unsubscribeImpl = jni::GetMethodID(env, m_implObject, "unsubscribe", "()V");
@@ -41,12 +66,12 @@ void AndroidTraffSourceV0_7::Close()
 
 void AndroidTraffSourceV0_7::Subscribe(std::set<MwmSet::MwmId> & mwms)
 {
-  jni::GetEnv()->CallVoidMethod(m_implObject, m_subscribeImpl, nullptr);
+  CallVoid(jni::GetEnv(), m_implObject, m_subscribeImpl, static_cast<jstring>(nullptr));
 }
 
 void AndroidTraffSourceV0_7::Unsubscribe()
 {
-  jni::GetEnv()->CallVoidMethod(m_implObject, m_unsubscribeImpl);
+  CallVoid(jni::GetEnv(), m_implObject, m_unsubscribeImpl);
 }
 
 void AndroidTraffSourceV0_8::Create(TraffSourceManager & manager, std::string const & packageId)
@@ -70,6 +95,7 @@ AndroidTraffSourceV0_8::AndroidTraffSourceV0_8(TraffSourceManager & manager, std
       implClass, implConstructor, android::Platform::Instance().GetContext(), nativeManager, jni::ToJavaString(env, packageId));
 
   m_implObject = env->NewGlobalRef(implObject);
+  env->DeleteLocalRef(implObject);
 
   m_subscribeImpl = jni::GetMethodID(env, m_implObject, "subscribe", "(Ljava/lang/String;)V");
   m_changeSubscriptionImpl = jni::GetMethodID(env, m_implObject, "changeSubscription", "(Ljava/lang/String;)V");
@@ -95,7 +121,9 @@ void AndroidTraffSourceV0_8::Subscribe(std::set<MwmSet::MwmId> & mwms)
       + GetMwmFilters(mwms)
       + "</filter_list>";
 
-  env->CallVoidMethod(m_implObject, m_subscribeImpl, jni::ToJavaString(env, data));
+  // This thread may never return to Java, which would release local references.
+  jni::ScopedLocalRef<jstring> const filters(env, jni::ToJavaString(env, data));
+  CallVoid(env, m_implObject, m_subscribeImpl, filters.get());
 }
 
 void AndroidTraffSourceV0_8::ChangeSubscription(std::set<MwmSet::MwmId> & mwms)
@@ -105,11 +133,12 @@ void AndroidTraffSourceV0_8::ChangeSubscription(std::set<MwmSet::MwmId> & mwms)
       + GetMwmFilters(mwms)
       + "</filter_list>";
 
-  env->CallVoidMethod(m_implObject, m_changeSubscriptionImpl, jni::ToJavaString(env, data));
+  jni::ScopedLocalRef<jstring> const filters(env, jni::ToJavaString(env, data));
+  CallVoid(env, m_implObject, m_changeSubscriptionImpl, filters.get());
 }
 
 void AndroidTraffSourceV0_8::Unsubscribe()
 {
-  jni::GetEnv()->CallVoidMethod(m_implObject, m_unsubscribeImpl);
+  CallVoid(jni::GetEnv(), m_implObject, m_unsubscribeImpl);
 }
 }  // namespace traffxml

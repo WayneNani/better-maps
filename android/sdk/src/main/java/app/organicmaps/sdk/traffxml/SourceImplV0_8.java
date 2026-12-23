@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.IntentFilter.MalformedMimeTypeException;
+import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -17,7 +18,10 @@ public class SourceImplV0_8 extends SourceImpl
 {
   
   private String packageName;
-  private String subscriptionId = null;
+  /** Set on the main thread, also read on the threads of the core. */
+  private volatile String subscriptionId = null;
+  /** The last filter list requested by the core. */
+  private volatile String filterList = null;
 
   /**
    * Creates a new instance.
@@ -39,6 +43,7 @@ public class SourceImplV0_8 extends SourceImpl
   @Override
   public void subscribe(String filterList)
   {
+    this.filterList = filterList;
     IntentFilter filter = new IntentFilter();
     filter.addAction(AndroidTransport.ACTION_TRAFF_PUSH);
     filter.addDataScheme(AndroidTransport.CONTENT_SCHEMA);
@@ -53,13 +58,20 @@ public class SourceImplV0_8 extends SourceImpl
       e.printStackTrace();
     }
 
-    context.registerReceiver(this, filter);
-    
+    if (!register(filter))
+      return;
+
+    if (subscriptionId != null)
+    {
+      // The core does not know the subscription and subscribes again whenever the active maps change.
+      changeSubscription(filterList);
+      return;
+    }
+
     Bundle extras = new Bundle();
     extras.putString(AndroidTransport.EXTRA_PACKAGE, context.getPackageName());
     extras.putString(AndroidTransport.EXTRA_FILTER_LIST, filterList);
-    AndroidConsumer.sendTraffIntent(context, AndroidTransport.ACTION_TRAFF_SUBSCRIBE, null,
-        extras, packageName, Manifest.permission.ACCESS_COARSE_LOCATION, this);
+    send(AndroidTransport.ACTION_TRAFF_SUBSCRIBE, extras);
   }
 
   /**
@@ -70,11 +82,11 @@ public class SourceImplV0_8 extends SourceImpl
   @Override
   public void changeSubscription(String filterList)
   {
+    this.filterList = filterList;
     Bundle extras = new Bundle();
     extras.putString(AndroidTransport.EXTRA_SUBSCRIPTION_ID, subscriptionId);
     extras.putString(AndroidTransport.EXTRA_FILTER_LIST, filterList);
-    AndroidConsumer.sendTraffIntent(context, AndroidTransport.ACTION_TRAFF_SUBSCRIPTION_CHANGE, null,
-        extras, packageName, Manifest.permission.ACCESS_COARSE_LOCATION, this);
+    send(AndroidTransport.ACTION_TRAFF_SUBSCRIPTION_CHANGE, extras);
   }
 
   /**
@@ -83,20 +95,58 @@ public class SourceImplV0_8 extends SourceImpl
   @Override
   public void unsubscribe()
   {
-    Bundle extras = new Bundle();
-    extras.putString(AndroidTransport.EXTRA_SUBSCRIPTION_ID, subscriptionId);
-    AndroidConsumer.sendTraffIntent(this.context, AndroidTransport.ACTION_TRAFF_UNSUBSCRIBE, null,
-        extras, packageName, Manifest.permission.ACCESS_COARSE_LOCATION, this);
+    unregister();
+    final String id = subscriptionId;
+    subscriptionId = null;
+    if (id != null)
+      cancel(id);
+  }
 
-    this.context.unregisterReceiver(this);
+  private void cancel(String id)
+  {
+    Bundle extras = new Bundle();
+    extras.putString(AndroidTransport.EXTRA_SUBSCRIPTION_ID, id);
+    send(AndroidTransport.ACTION_TRAFF_UNSUBSCRIBE, extras);
+  }
+
+  private void send(String action, Bundle extras)
+  {
+    try
+    {
+      AndroidConsumer.sendTraffIntent(context, action, null, extras, packageName,
+          Manifest.permission.ACCESS_COARSE_LOCATION, this);
+    }
+    catch (RuntimeException e)
+    {
+      Logger.w(this.getClass().getSimpleName(), "Cannot send " + action, e);
+    }
+  }
+
+  private boolean isOwnSubscription(String id)
+  {
+    return id != null && id.equals(subscriptionId);
   }
 
   @Override
   public void onReceive(Context context, Intent intent)
   {
-    if (intent == null)
+    if (intent == null || intent.getAction() == null)
       return;
-    
+
+    if (!isRegistered())
+    {
+      // Unsubscribed in the meantime. If this is the result of a pending subscription, nobody else would cancel it.
+      if (AndroidTransport.ACTION_TRAFF_SUBSCRIBE.equals(intent.getAction())
+          && getResultCode() == AndroidTransport.RESULT_OK)
+      {
+        final Bundle results = getResultExtras(false);
+        final String id = results == null ? null : results.getString(AndroidTransport.EXTRA_SUBSCRIPTION_ID);
+        if (id != null)
+          cancel(id);
+      }
+      return;
+    }
+
     if (intent.getAction().equals(AndroidTransport.ACTION_TRAFF_PUSH))
     {
       Uri uri = intent.getData();
@@ -104,7 +154,7 @@ public class SourceImplV0_8 extends SourceImpl
       {
         /* 0.8 feed */
         String subscriptionId = intent.getStringExtra(AndroidTransport.EXTRA_SUBSCRIPTION_ID);
-        if (subscriptionId.equals(this.subscriptionId))
+        if (isOwnSubscription(subscriptionId))
           fetchMessages(context, uri);
       }
       else
@@ -161,9 +211,16 @@ public class SourceImplV0_8 extends SourceImpl
             Logger.e(this.getClass().getSimpleName(),
                       String.format("subscription change failed: %s",
                               AndroidTransport.formatTraffError(this.getResultCode())));
+          if (this.getResultCode() == AndroidTransport.RESULT_SUBSCRIPTION_UNKNOWN) {
+              // E.g. the source app was restarted.
+              this.subscriptionId = null;
+              subscribe(filterList);
+          }
           return;
       }
       Bundle extras = intent.getExtras();
+      if (extras == null)
+        return;
       String data = this.getResultData();
       String subscriptionId = extras.getString(AndroidTransport.EXTRA_SUBSCRIPTION_ID);
       if (subscriptionId == null) {
@@ -186,7 +243,7 @@ public class SourceImplV0_8 extends SourceImpl
       fetchMessages(context, Uri.parse(data));
   } else if (intent.getAction().equals(AndroidTransport.ACTION_TRAFF_UNSUBSCRIBE)) {
     String subscriptionId = intent.getStringExtra(AndroidTransport.EXTRA_SUBSCRIPTION_ID);
-    if (subscriptionId.equals(this.subscriptionId))
+    if (isOwnSubscription(subscriptionId))
       this.subscriptionId = null;
     // TODO is there anything to do here? (Comment below is from Navit)
       /*
@@ -198,7 +255,7 @@ public class SourceImplV0_8 extends SourceImpl
        */
   } else if (intent.getAction().equals(AndroidTransport.ACTION_TRAFF_HEARTBEAT)) {
       String subscriptionId = intent.getStringExtra(AndroidTransport.EXTRA_SUBSCRIPTION_ID);
-      if (subscriptionId.equals(this.subscriptionId)) {
+      if (isOwnSubscription(subscriptionId)) {
         Logger.d(this.getClass().getSimpleName(),
                   String.format("got a heartbeat from %s for subscription %s; sending result",
                   intent.getStringExtra(AndroidTransport.EXTRA_PACKAGE), subscriptionId));
@@ -216,25 +273,32 @@ public class SourceImplV0_8 extends SourceImpl
    * @param uri The content provider URI
    */
   private void fetchMessages(Context context, Uri uri) {
-      try {
-          Cursor cursor = context.getContentResolver().query(uri, new String[] {AndroidTransport.COLUMN_DATA}, null, null, null);
-          if (cursor == null)
+      if (!isFromSource(context, uri)) {
+          Logger.w(this.getClass().getSimpleName(), "URI does not belong to the source, ignoring");
+          return;
+      }
+      try (Cursor cursor = context.getContentResolver().query(uri, new String[] {AndroidTransport.COLUMN_DATA}, null, null, null)) {
+          if (cursor == null || cursor.getCount() < 1)
               return;
-          if (cursor.getCount() < 1) {
-              cursor.close();
-              return;
-          }
           StringBuilder builder = new StringBuilder("<feed>\n");
           while (cursor.moveToNext())
               builder.append(cursor.getString(cursor.getColumnIndex(AndroidTransport.COLUMN_DATA))).append("\n");
           builder.append("</feed>");
-          cursor.close();
           onFeedReceived(builder.toString());
       } catch (Exception e) {
         Logger.w(this.getClass().getSimpleName(),
             String.format("Unable to fetch messages from %s", uri.toString()), e);
-          e.printStackTrace();
       }
+  }
+
+  /**
+   * Whether the content provider belongs to the app the user has chosen as a source.
+   */
+  private boolean isFromSource(Context context, Uri uri) {
+      if (!AndroidTransport.CONTENT_SCHEMA.equals(uri.getScheme()) || uri.getAuthority() == null)
+          return false;
+      final ProviderInfo provider = context.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+      return provider != null && packageName.equals(provider.packageName);
   }
 
 }

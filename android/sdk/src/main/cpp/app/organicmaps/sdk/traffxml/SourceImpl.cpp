@@ -7,6 +7,7 @@
 #include <jni.h>
 
 #include <optional>
+#include <utility>
 
 #include <pugixml.hpp>
 
@@ -32,6 +33,6 @@ extern "C"
     }
 
     traffxml::TraffSourceManager & manager = *reinterpret_cast<traffxml::TraffSourceManager*>(nativeManager);
-    manager.ReceiveFeed(parsedFeed);
+    manager.ReceiveFeed(std::move(parsedFeed));
   }
 }
