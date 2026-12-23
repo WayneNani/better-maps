@@ -229,19 +229,22 @@ public class TrafficSettingsFragment extends BaseXmlSettingsFragment
       pref.setSummary(R.string.traffic_apps_none_selected);
     else
     {
-      String summary = "";
-      for (int i = 0; i < apps.length; i++)
-      {
-        if (i > 0)
-          summary = summary + ", ";
-        int index = pref.findIndexOfValue(apps[i]);
-        if (i >= 0)
-          summary = summary + pref.getEntries()[index];
-        else
-          summary = summary + apps[i];
-      }
+      final StringBuilder summary = new StringBuilder();
+      for (String app : apps)
+        summary.append(summary.length() > 0 ? ", " : "")
+            .append(appLabel(pref.getEntries(), pref.getEntryValues(), app));
       pref.setSummary(summary);
     }
+  }
+
+  /** The label of a selected app; an app that is no longer installed is shown with its package name. */
+  @NonNull
+  static CharSequence appLabel(@NonNull CharSequence[] labels, @NonNull CharSequence[] packages, @NonNull String app)
+  {
+    for (int i = 0; i < packages.length; i++)
+      if (app.contentEquals(packages[i]))
+        return labels[i];
+    return app;
   }
 
   /**
