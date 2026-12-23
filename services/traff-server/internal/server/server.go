@@ -6,8 +6,9 @@
 //	GET  /, GET /traff    short usage text (Bearer token required)
 //	GET  /status          state of the store and the sources as JSON (Bearer token required)
 //	GET  /healthz         "ok" (no token, no information)
+//	GET  /readyz          "ok" or 503 with one word: "stale", "starting" (no token)
 //
-// Every path except /healthz needs "Authorization: Bearer <token>" with a device token from the
+// Every path except /healthz and /readyz needs "Authorization: Bearer <token>" with a device token from the
 // token file (see internal/auth); without it the answer is 401 without details, before the request
 // body is read. Each token has its own rate limit (429 with Retry-After). Without a token store
 // (TRAFF_INSECURE_NO_AUTH, local development only) every request is accepted.
@@ -29,6 +30,7 @@ import (
 
 	"github.com/WayneNani/better-maps/services/traff-server/internal/auth"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/traff-server/internal/ready"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/source"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/store"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/subscription"
@@ -79,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	s.unauth = ratelimit.New(s.Limits.UnauthorizedPerSecond, s.Limits.UnauthorizedBurst, s.Now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.Handle("/status", s.protect(http.HandlerFunc(s.handleStatus)))
 	mux.Handle("/traff", s.protect(http.HandlerFunc(s.handleTraff)))
 	// Unknown paths need a token as well, so that a client without one learns nothing.
@@ -90,6 +93,23 @@ func (s *Server) Handler() http.Handler {
 		s.handleTraff(w, r)
 	})))
 	return s.logRequests(mux)
+}
+
+// ready tells whether all sources delivered current data recently. It does not ask them.
+func (s *Server) ready(context.Context) string {
+	if s.Status == nil {
+		return ""
+	}
+	word := ""
+	for _, st := range s.Status() {
+		switch {
+		case st.Stale:
+			return "stale"
+		case st.LastSuccess.IsZero():
+			word = "starting"
+		}
+	}
+	return word
 }
 
 // Prune drops idle rate limit buckets; call it now and then.
@@ -140,7 +160,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		ri := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ri)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,

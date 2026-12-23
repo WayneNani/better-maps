@@ -21,7 +21,7 @@ Gegenstelle ist die HTTP-TraFF-Quelle der App (`libs/traffxml/traff_source.cpp`,
 Der Server läuft auf dem Heimserver hinter Cloudflare und einem Caddy-Edge und ist damit von außen erreichbar.
 Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
 
-- **Token pro Gerät**: Jede Anfrage außer `/healthz` braucht `Authorization: Bearer <token>` – TraFF-Anfragen
+- **Token pro Gerät**: Jede Anfrage außer `/healthz` und `/readyz` braucht `Authorization: Bearer <token>` – TraFF-Anfragen
   (`POST /`, `/traff`), der Infotext (`GET /`), `/status` und auch unbekannte Pfade. Der Server kennt nur
   SHA-256-Hashes (`TRAFF_TOKENS_FILE`, z. B. `~/.config/bettermaps-traff/tokens`, Rechte 600), vergleicht in
   konstanter Zeit und antwortet ohne gültiges Token mit `401` und dem Text `unauthorized` – ohne Details und ohne den
@@ -35,13 +35,13 @@ Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
   Abo-Zeit) und ein `SUBSCRIPTION_CHANGE`, wenn sich die Karten um Ansicht, Position oder Route ändern.
   Fehlversuche mit falschem Token global ≤ 5/s (Anfragen ganz ohne Token zählen nicht, bekommen aber nie mehr als
   `401`).
-- **`/healthz`** (ohne Token) antwortet nur `ok` – für Monitoring, ohne Zahlen. Den ausführlichen Zustand
+- **`/healthz`** und **`/readyz`** (ohne Token) antworten nur mit einem Wort – für Monitoring, ohne Zahlen. Den ausführlichen Zustand
   (Meldungen, Abos, Quellen, Fehler) gibt es unter **`/status`**, nur mit Token.
 - **Logs**: pro Anfrage Methode, Pfadklasse (`traff`, `status`, `other`), Status, Dauer, **Label** des Tokens und
   ggf. der Ablehnungsgrund (`auth`, `rate_limit`, `unauthorized_flood`); mit `-log-level debug` zusätzlich
   TraFF-Operation, Status und Zahl der Meldungen. Nie das Token, nie Filter/bbox oder andere Koordinaten der
   Anfrage, nie Subscription-IDs, User-Agents oder Client-Adressen (auch die Fehlermeldungen von `net/http` werden
-  bereinigt, `internal/logging`). `/healthz` wird nicht protokolliert.
+  bereinigt, `internal/logging`). `/healthz` und `/readyz` werden nicht protokolliert.
 - Abos liegen nur im Arbeitsspeicher und verfallen nach Inaktivität (`subscription-ttl`). Die Subscription-ID ist
   zufällig und nicht erratbar; sie wirkt nur zusammen mit einem gültigen Token.
 - **Container**: ohne Capabilities, `no-new-privileges`, schreibgeschütztes Dateisystem, Speicher- und CPU-Limit
@@ -54,7 +54,7 @@ Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
 
 ```caddyfile
 traff.example.org {
-	# Die TraFF-Schnittstelle und der Zustand; /healthz nur intern (Monitoring direkt auf 127.0.0.1:18400).
+	# Die TraFF-Schnittstelle und der Zustand; /healthz und /readyz nur intern (Monitoring direkt auf 127.0.0.1:18400).
 	@traff path / /traff /status
 	handle @traff {
 		reverse_proxy 127.0.0.1:18400
@@ -224,7 +224,10 @@ Alle TraFF-Anfragen gehen per `POST` als XML an **eine** URL: `/` (Alias `/traff
 Spezifikation (Abschnitt 6.1) verlangt. HTTP-Fehler: `401` (Token fehlt oder falsch), `429` (Ratenlimit, mit
 `Retry-After`), `413` (Anfrage > 1 MB), `405`.
 
-`GET /healthz` antwortet ohne Token nur mit `ok` (für Monitoring). `GET /status` (mit Token) liefert den Zustand als
+`GET /healthz` antwortet ohne Token nur mit `ok`, solange der Server läuft. Für das Monitoring ist `GET /readyz` (ohne
+Token) gedacht: `200 ok`, wenn alle Quellen aktuelle Daten geliefert haben, sonst `503` mit `stale` (mindestens eine
+Quelle ist veraltet, siehe `stale` in `/status`) oder `starting` (nach dem Start noch nicht alle abgerufen, die erste
+Runde der Autobahn-API dauert einige Minuten). `GET /status` (mit Token) liefert den Zustand als
 JSON: Anzahl Meldungen, Aufhebungen, Abos, `duplicates_suppressed` (im letzten
 Abruf unterdrückte Dubletten) und je Quelle letzter Abruf, Fehler, `messages`, `duplicates`, `duplicates_total`
 sowie bei DATEX-II-Feeds `details` (Downloads, `not_modified`, `fetch_errors`, Situationen, Records, Meldungen und

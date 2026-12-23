@@ -7,6 +7,7 @@
 //	GET /v1/station?eva=|name=&lat=&lon=                                      DB station of a stop
 //	GET /v1/status                                                            upstream state and caches
 //	GET /healthz                                                              "ok" (no token, no information)
+//	GET /readyz                                                               "ok" or 503 "paused" (no token)
 //
 // All /v1 endpoints need a Bearer token. Errors are JSON objects {"error": "<code>"} (400 bad_request with a fixed
 // "message", 401 unauthorized, 404 not_found, 405 method_not_allowed, 429 rate_limited, 502 upstream_error,
@@ -32,6 +33,7 @@ import (
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/guard"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/overlay"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/db-overlay/internal/ready"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/vendo"
 )
 
@@ -83,6 +85,14 @@ func (s *Server) Prune() {
 	s.svc.Guard().Prune()
 }
 
+// ready tells whether requests to the DB are possible at the moment. It never asks the DB itself.
+func (s *Server) ready(context.Context) string {
+	if s.svc.Guard().Status().State != "ok" {
+		return "paused"
+	}
+	return ""
+}
+
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -99,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	return s.logRequests(mux)
 }
@@ -138,7 +149,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		info := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,

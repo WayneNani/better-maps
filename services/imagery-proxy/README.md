@@ -181,7 +181,8 @@ Authorization: Bearer <token>
 Ohne `bbox` alle Quellen (oberste zuerst). Mit `bbox` die dort sichtbaren: ab dem Mindestzoom, Abdeckung schneidet
 die Box, und Sentinel-2 nur, wenn die Länder die Box nicht ganz abdecken. Fehler als `{"error": "<code>"}`: `400`,
 `401`, `404` (auch Kacheln außerhalb des Rasters), `405`, `429` (`Retry-After`), `502` (`backend_error`), `503`
-(`overloaded`). `GET /healthz` antwortet `ok`.
+(`overloaded`). `GET /healthz` antwortet `ok`. `GET /readyz` (ohne Token) antwortet `200 ok`, wenn MapProxy eine leere
+Testkachel rechnet, sonst `503 mapproxy`; das Ergebnis gilt 30 s, und die Landesserver werden dafür nicht gefragt.
 
 ## Bekannte Grenzen
 

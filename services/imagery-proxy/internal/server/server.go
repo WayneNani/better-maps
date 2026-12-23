@@ -3,6 +3,7 @@
 //	GET /v1/tiles/{z}/{x}/{y}.jpg     aerial tile, WebMercator XYZ (Bearer token required)
 //	GET /v1/attribution[?bbox=...&z=] attributions of the sources (Bearer token required)
 //	GET /healthz                      "ok" (no token, no information)
+//	GET /readyz                       "ok", or 503 "mapproxy" if MapProxy does not render (no token)
 //
 // /v1/attribution without bbox lists all sources; with bbox=minLon,minLat,maxLon,maxLat (WGS84)
 // and optionally z (zoom, default 22) only those visible there:
@@ -32,6 +33,7 @@ import (
 
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/auth"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/ready"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/render"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/sources"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/tilecache"
@@ -143,6 +145,19 @@ func (s *Server) Prune() {
 	s.unauth.Prune()
 }
 
+// ready tells whether MapProxy renders. The tile is the one of zoom 0 of the layer without background: it is empty and
+// needs no imagery source, so that the monitoring causes no requests to them.
+func (s *Server) ready(ctx context.Context) string {
+	if s.cfg.CoveredLayer == "" {
+		return "" // every tile of the other layer needs Sentinel-2
+	}
+	if _, err := s.tiles.Tile(ctx, s.cfg.CoveredLayer, 0, 0, 0); err != nil {
+		s.log.Warn("not ready", "error", err.Error())
+		return "mapproxy"
+	}
+	return ""
+}
+
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -157,6 +172,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	return s.logRequests(mux)
 }
@@ -198,7 +214,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		info := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,

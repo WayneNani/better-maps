@@ -3,6 +3,7 @@
 //	GET /v1/venues?bbox=minLon,minLat,maxLon,maxLat   venues intersecting the box (Bearer token required)
 //	GET /v1/venues/{id}                                venue document (Bearer token required)
 //	GET /healthz                                       "ok" (no token, no information)
+//	GET /readyz                                        "ok", or 503 "no_data" without venues (no token)
 //
 // The bbox must be WGS84, not inverted and at most MaxBBoxDeg x MaxBBoxDeg degrees. The list
 // holds at most MaxVenues venues (the largest first). Venue documents are served precompressed
@@ -35,6 +36,7 @@ import (
 	"github.com/WayneNani/better-maps/services/indoor-server/internal/auth"
 	"github.com/WayneNani/better-maps/services/indoor-server/internal/dataset"
 	"github.com/WayneNani/better-maps/services/indoor-server/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/indoor-server/internal/ready"
 	"github.com/WayneNani/better-maps/services/indoor-server/internal/venues"
 )
 
@@ -73,6 +75,7 @@ type Server struct {
 	tokens *auth.Store
 	data   atomic.Pointer[dataset.Dataset]
 	log    *slog.Logger
+	now    func() time.Time
 	perTok *ratelimit.Limiter
 	unauth *ratelimit.Limiter
 }
@@ -86,6 +89,7 @@ func New(cfg Config, tokens *auth.Store, ds *dataset.Dataset, logger *slog.Logge
 		cfg:    cfg,
 		tokens: tokens,
 		log:    logger,
+		now:    now,
 		perTok: ratelimit.New(cfg.RatePerMinute/60, cfg.RateBurst, now),
 		unauth: ratelimit.New(cfg.UnauthorizedPerSecond, cfg.UnauthorizedBurst, now),
 	}
@@ -110,6 +114,14 @@ func (s *Server) Prune() {
 	s.unauth.Prune()
 }
 
+// ready tells whether there are venues to serve.
+func (s *Server) ready(context.Context) string {
+	if s.Data().Len() == 0 {
+		return "no_data"
+	}
+	return ""
+}
+
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -124,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	return s.logRequests(mux)
 }
@@ -165,7 +178,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		info := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,

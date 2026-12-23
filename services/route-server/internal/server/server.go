@@ -2,6 +2,7 @@
 //
 //	POST /v1/route   car route through 2..MaxPoints points (Bearer token required)
 //	GET  /healthz    "ok" (no token, no information)
+//	GET  /readyz     "ok", or 503 "osrm" if OSRM does not compute a test route (no token)
 //
 // Request:  {"points": [[lat, lon], [lat, lon], ...]}
 // Response: {"geometry": "<polyline, precision 6>", "precision": 6, "distance_m": 1234.5,
@@ -34,6 +35,7 @@ import (
 	"github.com/WayneNani/better-maps/services/route-server/internal/auth"
 	"github.com/WayneNani/better-maps/services/route-server/internal/osrm"
 	"github.com/WayneNani/better-maps/services/route-server/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/route-server/internal/ready"
 )
 
 // Router computes routes (the OSRM client; a fake in tests).
@@ -110,6 +112,19 @@ func (s *Server) Prune() {
 	s.unauth.Prune()
 }
 
+// readyPoints are two places in Kassel, 1 km apart. With the data of a region elsewhere, OSRM moves them to the nearest
+// road, which is good enough here.
+var readyPoints = []osrm.Point{{Lat: 51.3155, Lon: 9.4924}, {Lat: 51.3180, Lon: 9.5060}}
+
+// ready tells whether OSRM computes a small route.
+func (s *Server) ready(ctx context.Context) string {
+	if _, err := s.router.Route(ctx, readyPoints); err != nil {
+		s.log.Warn("not ready", "error", err.Error())
+		return "osrm"
+	}
+	return ""
+}
+
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -123,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
+	mux.Handle("/readyz", ready.New(s.ready, s.nowFunc))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	return s.logRequests(mux)
 }
@@ -163,7 +179,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		info := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,

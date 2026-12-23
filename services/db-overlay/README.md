@@ -61,6 +61,7 @@ Offset (wie die DB sie liefert, `+01:00`/`+02:00`).
 | `GET /v1/station?eva=…` oder `?name=…&lat=…&lon=…` | DB-Station (EVA-Nummer) einer Haltestelle |
 | `GET /v1/status` | Zustand der DB-Verbindung (`ok`/`paused` mit Grund und Ende), Anfragen, Fehler, Cache-Treffer |
 | `GET /healthz` | `ok`, ohne Token und ohne Inhalt |
+| `GET /readyz` | ohne Token: `200 ok` oder `503 paused`, solange Anfragen an die DB pausieren (fragt die DB nicht) |
 
 Antworten (gekürzt):
 
@@ -196,7 +197,7 @@ Was die VM zusätzlich braucht (nicht im Homelab-Repo umgesetzt):
    }
    ```
 3. **Firewall**: ausgehend 443 zu `app.services-bahn.de` (Akamai, wechselnde IPs → per Name/Proxy, nicht per IP).
-4. Monitor auf `GET /db/healthz`; `GET /db/v1/status` (mit Token) zeigt, ob die DB den Dienst sperrt.
+4. Monitor auf `GET /db/readyz` (`503 paused`, wenn die DB sperrt oder ausfällt); `GET /db/v1/status` (mit Token) zeigt, ob die DB den Dienst sperrt.
 
 Ressourcen: ~10–20 MB RAM, Caches begrenzt auf 5000 Einträge je Art. Keine Daten auf der Platte, kein Backup nötig
 (außer der Token-Datei).
