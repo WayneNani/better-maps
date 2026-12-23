@@ -54,7 +54,8 @@ type Config struct {
 	// Per token: RatePerMinute tiles per minute on average, up to RateBurst at once.
 	RatePerMinute float64
 	RateBurst     int
-	// Requests without a valid token, all clients together.
+	// Requests with a wrong token, all clients together: above it 429 instead of 401. Valid tokens are never
+	// affected.
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
 	// Concurrent tile renderings in MapProxy (each may ask a state server); further cache misses
@@ -231,15 +232,15 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, ri *requestIn
 	// Authentication first: without a valid token nothing else is looked at.
 	label, ok := "", false
 	if token, err := auth.BearerToken(r); err == nil {
-		if allowed, _ := s.unauth.Allow("probe"); !allowed {
-			ri.reason = "unauthorized_flood"
-			writeRetry(w, time.Second)
-			return false
-		}
 		label, ok = s.tokens.Lookup(token)
-		if ok {
-			// A valid token must not use up the budget of failed attempts.
-			s.unauth.Refund("probe")
+		// Only failures are limited: a flood of wrong tokens must not lock out the valid ones. A lookup
+		// costs one hash, less than writing the answer.
+		if !ok {
+			if allowed, _ := s.unauth.Allow("probe"); !allowed {
+				ri.reason = "unauthorized_flood"
+				writeRetry(w, time.Second)
+				return false
+			}
 		}
 	}
 	if !ok {

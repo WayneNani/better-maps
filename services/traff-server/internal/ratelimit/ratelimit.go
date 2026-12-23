@@ -58,15 +58,6 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	return false, wait
 }
 
-// Refund returns a token taken by Allow (up to the burst).
-func (l *Limiter) Refund(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if b, ok := l.buckets[key]; ok {
-		b.tokens = math.Min(l.burst, b.tokens+1)
-	}
-}
-
 // Prune drops the buckets that are full again (they behave like new ones), so that the map does
 // not grow with keys that are no longer used.
 func (l *Limiter) Prune() {

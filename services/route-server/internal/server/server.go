@@ -48,8 +48,8 @@ type Config struct {
 	// Per token: RatePerMinute requests per minute on average, up to RateBurst at once.
 	RatePerMinute float64
 	RateBurst     int
-	// Requests without a valid token, all clients together (stops floods before they cost
-	// hashing; brute-forcing a 256-bit token is hopeless anyway).
+	// Requests with a wrong token, all clients together: above it 429 instead of 401. Valid tokens are never
+	// affected (brute-forcing a 256-bit token is hopeless anyway).
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
 	// Concurrent requests to OSRM; further requests wait up to QueueTimeout, then 503.
@@ -214,15 +214,15 @@ func (s *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
 	// Authentication first: without a valid token nothing else is looked at.
 	label, ok := "", false
 	if token, err := auth.BearerToken(r); err == nil {
-		if allowed, _ := s.unauth.Allow("probe"); !allowed {
-			ri.reason = "unauthorized_flood"
-			writeRetry(w, time.Second)
-			return
-		}
 		label, ok = s.tokens.Lookup(token)
-		if ok {
-			// A valid token must not use up the budget of failed attempts.
-			s.unauth.Refund("probe")
+		// Only failures are limited: a flood of wrong tokens must not lock out the valid ones. A lookup
+		// costs one hash, less than writing the answer.
+		if !ok {
+			if allowed, _ := s.unauth.Allow("probe"); !allowed {
+				ri.reason = "unauthorized_flood"
+				writeRetry(w, time.Second)
+				return
+			}
 		}
 	}
 	if !ok {

@@ -197,27 +197,29 @@ func TestDefaultLimitsFitTheApp(t *testing.T) {
 	}
 }
 
+// A flood of wrong tokens is throttled, but never locks out the devices with a valid one.
 func TestUnauthorizedFlood(t *testing.T) {
 	e := newAuthEnv(t, Limits{RatePerMinute: 60, RateBurst: 30, UnauthorizedPerSecond: 1, UnauthorizedBurst: 3})
 	wrong := "Bearer " + strings.Repeat("w", 43)
-	for i := 0; i < 3; i++ {
-		if resp, _ := e.do("POST", "/", wrong, capabilitiesReq); resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("wrong token %d = %d", i, resp.StatusCode)
+	for i := 0; i < 30; i++ {
+		want := http.StatusUnauthorized
+		if i >= 3 {
+			want = http.StatusTooManyRequests
 		}
-	}
-	if resp, _ := e.do("POST", "/", wrong, capabilitiesReq); resp.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("flood = %d", resp.StatusCode)
+		if resp, _ := e.do("POST", "/", wrong, capabilitiesReq); resp.StatusCode != want {
+			t.Fatalf("wrong token %d = %d, want %d", i, resp.StatusCode, want)
+		}
+		if resp, _ := e.do("POST", "/", "Bearer "+tokenPixel, capabilitiesReq); resp.StatusCode != 200 {
+			t.Fatalf("valid token during the flood, request %d = %d", i, resp.StatusCode)
+		}
 	}
 	// Requests without a token are answered with 401 and do not use up the budget.
 	if resp, _ := e.do("POST", "/", "", capabilitiesReq); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("no token during flood = %d", resp.StatusCode)
 	}
 	e.now = e.now.Add(time.Second)
-	// A valid token gets its attempt back.
-	for i := 0; i < 3; i++ {
-		if resp, _ := e.do("POST", "/", "Bearer "+tokenPixel, capabilitiesReq); resp.StatusCode != 200 {
-			t.Errorf("valid token %d after flood = %d", i, resp.StatusCode)
-		}
+	if resp, _ := e.do("POST", "/", wrong, capabilitiesReq); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("wrong token after the flood = %d", resp.StatusCode)
 	}
 }
 

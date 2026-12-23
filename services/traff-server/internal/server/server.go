@@ -43,7 +43,8 @@ type Limits struct {
 	// Per token: RatePerMinute requests per minute on average, up to RateBurst at once.
 	RatePerMinute float64
 	RateBurst     int
-	// Requests with a wrong token, all clients together.
+	// Requests with a wrong token, all clients together: above it 429 instead of 401. Valid tokens are never
+	// affected.
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
 }
@@ -179,15 +180,15 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		ri := reqInfo(r)
 		label, ok := "", false
 		if token, err := auth.BearerToken(r); err == nil {
-			if allowed, _ := s.unauth.Allow("probe"); !allowed {
-				ri.reason = "unauthorized_flood"
-				writeRetry(w, time.Second)
-				return
-			}
 			label, ok = s.Tokens.Lookup(token)
-			if ok {
-				// A valid token must not use up the budget of failed attempts.
-				s.unauth.Refund("probe")
+			// Only failures are limited: a flood of wrong tokens must not lock out the valid ones. A lookup
+			// costs one hash, less than writing the answer.
+			if !ok {
+				if allowed, _ := s.unauth.Allow("probe"); !allowed {
+					ri.reason = "unauthorized_flood"
+					writeRetry(w, time.Second)
+					return
+				}
 			}
 		}
 		if !ok {
