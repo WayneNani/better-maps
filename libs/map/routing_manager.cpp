@@ -1334,17 +1334,15 @@ void RoutingManager::SetUserCurrentPosition(m2::PointD const & position)
   if (IsRoutingActive())
     m_routingSession.SetUserCurrentPosition(position);
 
-  if (m_routeRecommendCallback != nullptr)
+  // better-maps: the first location after a restart may take a while (GPS cold start). Until then the start of the
+  // restored route is only the last known position, unless another start was chosen meanwhile.
+  if (m_startWaitsForMyPosition && m_routeRecommendCallback != nullptr && m_bmManager->MyPositionMark().HasPosition())
   {
-    // Check if we've found my position almost immediately after route points loading.
-    auto constexpr kFoundLocationInterval = 2.0;
-    auto const elapsed = chrono::steady_clock::now() - m_loadRoutePointsTimestamp;
-    auto const sec = chrono::duration_cast<chrono::duration<double>>(elapsed).count();
-    if (sec <= kFoundLocationInterval)
-    {
+    CancelRecommendation(Recommendation::RebuildAfterPointsLoading);
+    RoutePointsLayout routePoints(*m_bmManager);
+    auto const * start = routePoints.GetRoutePoint(RouteMarkType::Start);
+    if (start != nullptr && start->GetMarkData().m_replaceWithMyPositionAfterRestart)
       m_routeRecommendCallback(Recommendation::RebuildAfterPointsLoading);
-      CancelRecommendation(Recommendation::RebuildAfterPointsLoading);
-    }
   }
 }
 
@@ -1712,10 +1710,8 @@ void RoutingManager::LoadRoutePoints(LoadRouteHandler const & handler)
         }
       }
 
-      // If we don't have my position and the saved route used it, save loading timestamp.
-      // Probably we will get my position soon.
-      if (routeUsedPosition && !myPosMark.HasPosition())
-        m_loadRoutePointsTimestamp = chrono::steady_clock::now();
+      // If we don't have my position and the saved route used it, wait for my position.
+      m_startWaitsForMyPosition = routeUsedPosition && !myPosMark.HasPosition();
 
       if (handler)
         handler(true /* success */);
@@ -1843,7 +1839,7 @@ void RoutingManager::HidePreviewSegments()
 void RoutingManager::CancelRecommendation(Recommendation recommendation)
 {
   if (recommendation == Recommendation::RebuildAfterPointsLoading)
-    m_loadRoutePointsTimestamp = chrono::steady_clock::time_point();
+    m_startWaitsForMyPosition = false;
 }
 
 TransitRouteInfo RoutingManager::GetTransitRouteInfo() const
