@@ -171,10 +171,10 @@ public class AerialImagerySettingsTest
   {
     final AerialImagerySettings settings = new AerialImagerySettings(new Store());
     settings.setEnabled(true);
-    settings.setToken(TOKEN);
     for (String url : new String[] {"http://luftbild.example.org", "ftp://x", "https://user@x", "https://x?a=b", "x"})
     {
       settings.setUrl(url);
+      settings.setToken(TOKEN);
       assertFalse(url, settings.isConfigured());
       final Sink sink = new Sink();
       assertFalse(url, settings.apply(sink));
@@ -185,6 +185,7 @@ public class AerialImagerySettingsTest
     for (String url : new String[] {"http://10.0.2.2:18200", "http://192.168.1.5:18200", "http://localhost:18200"})
     {
       settings.setUrl(url);
+      settings.setToken(TOKEN);
       assertTrue(url, settings.isActive());
     }
   }
@@ -209,5 +210,47 @@ public class AerialImagerySettingsTest
     assertEquals("https://x", AerialImagerySettings.baseUrl("https://x"));
     assertEquals("https://x", AerialImagerySettings.baseUrl(" https://x// "));
     assertEquals("http://10.0.2.2:18200/p", AerialImagerySettings.baseUrl("http://10.0.2.2:18200/p/"));
+  }
+
+  @Test
+  public void tokenIsDroppedWhenTheHostChanges()
+  {
+    final Store store = new Store();
+    final AerialImagerySettings settings = new AerialImagerySettings(store);
+    settings.setEnabled(true);
+    settings.setUrl("https://luftbild.example.org");
+    settings.setToken(TOKEN);
+    // Another path on the same server keeps the token.
+    settings.setUrl("https://luftbild.example.org:443/other/");
+    assertTrue(settings.isActive());
+    settings.setUrl("https://evil.example.com");
+    assertFalse(settings.hasToken());
+    assertFalse(settings.isActive());
+    assertFalse(store.contains(AerialImagerySettings.KEY_TOKEN));
+  }
+
+  @Test
+  public void tokenOfAnEarlierVersionStaysWithItsServer()
+  {
+    // Earlier versions stored no server with the token.
+    final Store store = new Store();
+    store.putString(AerialImagerySettings.KEY_URL, "https://luftbild.example.org/");
+    store.putString(AerialImagerySettings.KEY_TOKEN, TOKEN);
+    final AerialImagerySettings settings = new AerialImagerySettings(store);
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://luftbild.example.org/bm");
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://other.example.org/bm");
+    assertEquals("", settings.getToken());
+  }
+
+  @Test
+  public void impossiblePortIsNoServer()
+  {
+    final AerialImagerySettings settings = new AerialImagerySettings(new Store());
+    settings.setEnabled(true);
+    settings.setUrl("https://luftbild.example.org:99999");
+    settings.setToken(TOKEN);
+    assertFalse(settings.isActive());
   }
 }

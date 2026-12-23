@@ -32,10 +32,13 @@ public final class AerialImagerySettings
 
   @NonNull
   private final KeyValueStore mStore;
+  @NonNull
+  private final OriginBoundToken mToken;
 
   public AerialImagerySettings(@NonNull KeyValueStore store)
   {
     mStore = store;
+    mToken = new OriginBoundToken(store, KEY_TOKEN);
   }
 
   @NonNull
@@ -79,16 +82,29 @@ public final class AerialImagerySettings
     return url == null ? "" : url.trim();
   }
 
-  public void setUrl(@Nullable String url)
+  /**
+   * Stores the address. A token entered for another server is dropped.
+   *
+   * @return whether a token was dropped (the user has to enter it again).
+   */
+  public boolean setUrl(@Nullable String url)
   {
+    final boolean dropped = onUrlChanged(url);
     mStore.putString(KEY_URL, url == null ? "" : url.trim());
+    return dropped;
   }
 
+  /** Call before the preference stores |newUrl|, see {@link #setUrl}. */
+  public boolean onUrlChanged(@Nullable String newUrl)
+  {
+    return mToken.onUrlChanged(getUrl(), newUrl == null ? "" : newUrl.trim());
+  }
+
+  /** The token for the stored address, "" if there is none. */
   @NonNull
   public String getToken()
   {
-    final String token = mStore.getString(KEY_TOKEN, null);
-    return token == null ? "" : token.trim();
+    return mToken.get(getUrl());
   }
 
   public boolean hasToken()
@@ -96,12 +112,10 @@ public final class AerialImagerySettings
     return !getToken().isEmpty();
   }
 
+  /** Stores the token for the stored address; an empty one deletes it. */
   public void setToken(@Nullable String token)
   {
-    if (token == null || token.trim().isEmpty())
-      mStore.remove(KEY_TOKEN);
-    else
-      mStore.putString(KEY_TOKEN, token.trim());
+    mToken.set(token, getUrl());
   }
 
   /** A usable server: valid address and a token. */

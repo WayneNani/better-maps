@@ -4,11 +4,9 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.Framework;
+import app.organicmaps.sdk.util.ServerUrls;
 import app.organicmaps.sdk.util.log.Logger;
 import app.organicmaps.transit.KeyValueStore;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.Locale;
 
 /**
  * Server-assisted car routing (better-maps, services/route-server): long car routes follow the way of a routing
@@ -45,10 +43,13 @@ public final class RoutingServerSettings
 
   @NonNull
   private final KeyValueStore mStore;
+  @NonNull
+  private final OriginBoundToken mToken;
 
   public RoutingServerSettings(@NonNull KeyValueStore store)
   {
     mStore = store;
+    mToken = new OriginBoundToken(store, KEY_TOKEN);
   }
 
   @NonNull
@@ -82,16 +83,29 @@ public final class RoutingServerSettings
     return url == null ? "" : url.trim();
   }
 
-  public void setUrl(@Nullable String url)
+  /**
+   * Stores the address. A token entered for another server is dropped.
+   *
+   * @return whether a token was dropped (the user has to enter it again).
+   */
+  public boolean setUrl(@Nullable String url)
   {
+    final boolean dropped = onUrlChanged(url);
     mStore.putString(KEY_URL, url == null ? "" : url.trim());
+    return dropped;
   }
 
+  /** Call before the preference stores |newUrl|, see {@link #setUrl}. */
+  public boolean onUrlChanged(@Nullable String newUrl)
+  {
+    return mToken.onUrlChanged(getUrl(), newUrl == null ? "" : newUrl.trim());
+  }
+
+  /** The token for the stored address, "" if there is none. */
   @NonNull
   public String getToken()
   {
-    final String token = mStore.getString(KEY_TOKEN, null);
-    return token == null ? "" : token.trim();
+    return mToken.get(getUrl());
   }
 
   public boolean hasToken()
@@ -99,12 +113,10 @@ public final class RoutingServerSettings
     return !getToken().isEmpty();
   }
 
+  /** Stores the token for the stored address; an empty one deletes it. */
   public void setToken(@Nullable String token)
   {
-    if (token == null || token.trim().isEmpty())
-      mStore.remove(KEY_TOKEN);
-    else
-      mStore.putString(KEY_TOKEN, token.trim());
+    mToken.set(token, getUrl());
   }
 
   /** True if switched on with a usable URL and a token. */
@@ -128,50 +140,18 @@ public final class RoutingServerSettings
     return active;
   }
 
-  /** @return null if |url| can be used, else the problem. */
+  /** @return null if |url| can be used, else the problem; the rules of all own servers ({@link ServerUrls}). */
   @Nullable
   public static UrlProblem checkUrl(@Nullable String url)
   {
-    if (url == null || url.trim().isEmpty())
-      return UrlProblem.EMPTY;
-    final URI uri;
-    try
+    final ServerUrls.Problem problem = ServerUrls.check(url);
+    if (problem == null)
+      return null;
+    switch (problem)
     {
-      uri = new URI(url.trim());
+    case EMPTY: return UrlProblem.EMPTY;
+    case INSECURE: return UrlProblem.INSECURE;
+    default: return UrlProblem.INVALID;
     }
-    catch (URISyntaxException e)
-    {
-      return UrlProblem.INVALID;
-    }
-    final String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-    final String host = uri.getHost();
-    if ((!scheme.equals("https") && !scheme.equals("http")) || host == null || host.isEmpty()
-        || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null)
-      return UrlProblem.INVALID;
-    if (scheme.equals("http") && !isLocalHost(host))
-      return UrlProblem.INSECURE;
-    return null;
-  }
-
-  /** Hosts for which plain http is accepted: loopback, the emulator's host, private IPv4 networks, mDNS names. */
-  static boolean isLocalHost(@NonNull String host)
-  {
-    final String h = host.toLowerCase(Locale.ROOT);
-    if (h.equals("localhost") || h.endsWith(".local") || h.equals("[::1]") || h.equals("::1"))
-      return true;
-    final String[] parts = h.split("\\.", -1);
-    if (parts.length != 4)
-      return false;
-    final int[] octets = new int[4];
-    for (int i = 0; i < 4; ++i)
-    {
-      if (parts[i].isEmpty() || parts[i].length() > 3 || !parts[i].chars().allMatch(Character::isDigit))
-        return false;
-      octets[i] = Integer.parseInt(parts[i]);
-      if (octets[i] > 255)
-        return false;
-    }
-    return octets[0] == 127 || octets[0] == 10 || (octets[0] == 192 && octets[1] == 168)
-        || (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31);
   }
 }

@@ -150,12 +150,13 @@ public class RoutingServerSettingsTest
     assertFalse(settings.apply(sink));
     assertEquals("", sink.last()[1]);
 
-    settings.setToken(TOKEN);
     settings.setUrl("http://route.example.org");
+    settings.setToken(TOKEN);
     assertFalse(settings.apply(sink));
     assertEquals("", sink.last()[0]);
 
     settings.setUrl("http://10.0.2.2:18100");
+    settings.setToken(TOKEN);
     assertTrue(settings.apply(sink));
     assertEquals("http://10.0.2.2:18100", sink.last()[0]);
 
@@ -194,9 +195,52 @@ public class RoutingServerSettingsTest
     assertEquals(RoutingServerSettings.UrlProblem.INSECURE, RoutingServerSettings.checkUrl("http://172.32.0.1"));
     // Not an IPv4 address and no host name either.
     assertEquals(RoutingServerSettings.UrlProblem.INVALID, RoutingServerSettings.checkUrl("http://192.168.1.300"));
-    for (String bad : new String[] {"route.example.org", "ftp://route.example.org", "https://", "https:///v1",
-                                    "https://user:pw@route.example.org", "https://route.example.org/?token=x",
-                                    "https://route.example.org/#x", "https://route example.org"})
+    for (String bad :
+         new String[] {"route.example.org", "ftp://route.example.org", "https://", "https:///v1",
+                       "https://user:pw@route.example.org", "https://route.example.org/?token=x",
+                       "https://route.example.org/#x", "https://route.example.org:99999", "https://route example.org"})
       assertEquals(bad, RoutingServerSettings.UrlProblem.INVALID, RoutingServerSettings.checkUrl(bad));
+  }
+
+  @Test
+  public void tokenIsDroppedWhenTheHostChanges()
+  {
+    final Store store = new Store();
+    final RoutingServerSettings settings = new RoutingServerSettings(store);
+    settings.setEnabled(true);
+    settings.setUrl("https://route.example.org");
+    settings.setToken(TOKEN);
+    // Another path on the same server keeps the token.
+    settings.setUrl("https://route.example.org:443/other/");
+    assertTrue(settings.isActive());
+    settings.setUrl("https://evil.example.com");
+    assertFalse(settings.hasToken());
+    assertFalse(settings.isActive());
+    assertFalse(store.contains(RoutingServerSettings.KEY_TOKEN));
+  }
+
+  @Test
+  public void tokenOfAnEarlierVersionStaysWithItsServer()
+  {
+    // Earlier versions stored no server with the token.
+    final Store store = new Store();
+    store.putString(RoutingServerSettings.KEY_URL, "https://route.example.org/");
+    store.putString(RoutingServerSettings.KEY_TOKEN, TOKEN);
+    final RoutingServerSettings settings = new RoutingServerSettings(store);
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://route.example.org/bm");
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://other.example.org/bm");
+    assertEquals("", settings.getToken());
+  }
+
+  @Test
+  public void impossiblePortIsNoServer()
+  {
+    final RoutingServerSettings settings = new RoutingServerSettings(new Store());
+    settings.setEnabled(true);
+    settings.setUrl("https://route.example.org:99999");
+    settings.setToken(TOKEN);
+    assertFalse(settings.isActive());
   }
 }
