@@ -68,7 +68,7 @@ public class AerialAttributionControllerTest
 
   private void switchLayer()
   {
-    final AerialAttributionController controller = new AerialAttributionController(new TextView(mContext));
+    final AerialAttributionController controller = new AerialAttributionController(new TextView(mContext), () -> false);
     controller.onResume();
     assertFalse(controller.isPolling());
     mSettings.setEnabled(true);

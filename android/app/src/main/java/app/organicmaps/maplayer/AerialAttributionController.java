@@ -26,6 +26,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 
 /**
  * Shows the attribution of the aerial imagery layer (better-maps) on the map while the layer is on: a small text with
@@ -42,6 +43,8 @@ public final class AerialAttributionController
 
   @NonNull
   private final TextView mView;
+  @NonNull
+  private final BooleanSupplier mIsMapCreated;
   private final Handler mHandler = new Handler(Looper.getMainLooper());
   private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
   private final Runnable mPoll = this::poll;
@@ -58,7 +61,14 @@ public final class AerialAttributionController
 
   public AerialAttributionController(@NonNull TextView view)
   {
+    this(view, Map::isEngineCreated);
+  }
+
+  @VisibleForTesting
+  AerialAttributionController(@NonNull TextView view, @NonNull BooleanSupplier isMapCreated)
+  {
     mView = view;
+    mIsMapCreated = isMapCreated;
     mView.setOnClickListener(v -> showDetails(v.getContext()));
   }
 
@@ -116,7 +126,7 @@ public final class AerialAttributionController
       mPolling = true;
       mHandler.postDelayed(mPoll, POLL_MS);
     }
-    if (!active || !Map.isEngineCreated())
+    if (!active || !mIsMapCreated.getAsBoolean())
     {
       mView.setVisibility(View.GONE);
       mLastKey = null;
