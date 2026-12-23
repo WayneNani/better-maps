@@ -138,12 +138,7 @@ func (c *Coverage) ContainsBBox(b BBox) bool {
 	if c == nil {
 		return true
 	}
-	for _, p := range b.corners() {
-		if !c.ContainsPoint(p) {
-			return false
-		}
-	}
-	return !c.outlineTouches(b)
+	return c.BBox.Intersects(b) && !c.outlineTouches(b) && c.ContainsPoint(Point{b.MinLon, b.MinLat})
 }
 
 func (b BBox) corners() [4]Point {

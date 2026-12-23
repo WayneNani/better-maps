@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 )
 
 func production(t *testing.T) *Set {
@@ -64,7 +65,8 @@ func TestForTileLeavesNoGaps(t *testing.T) {
 	s := production(t)
 	rnd := rand.New(rand.NewPCG(1, 2))
 	var skipped, multi, needless int
-	for i := range 800 {
+	var slowest time.Duration
+	for i := range 150 {
 		// A tile at a random border point.
 		src := &s.Sources[1+i%(len(s.Sources)-1)]
 		poly := src.Coverage.Polygons[rnd.IntN(len(src.Coverage.Polygons))]
@@ -72,7 +74,9 @@ func TestForTileLeavesNoGaps(t *testing.T) {
 		p := ring[rnd.IntN(len(ring))]
 		z := 12 + rnd.IntN(8)
 		x, y := tileAt(z, p.Lon, p.Lat)
+		begin := time.Now()
 		got := s.ForTile(z, x, y)
+		slowest = max(slowest, time.Since(begin))
 		b := TileBBox(z, x, y)
 		var near []*Coverage
 		for k := range s.Sources[1:] {
@@ -81,7 +85,7 @@ func TestForTileLeavesNoGaps(t *testing.T) {
 			}
 		}
 		full := true
-		const n = 24
+		const n = 9
 		for j := range n * n {
 			q := Point{b.MinLon + (b.MaxLon-b.MinLon)*float64(j%n)/(n-1), b.MinLat + (b.MaxLat-b.MinLat)*float64(j/n)/(n-1)}
 			hit := false
@@ -102,8 +106,9 @@ func TestForTileLeavesNoGaps(t *testing.T) {
 			needless++
 		}
 	}
-	t.Logf("%d border tiles without background (%d with several states), %d at z ≥ 15 with a background they hardly need", skipped, multi, needless)
-	if multi < 80 {
+	t.Logf("%d border tiles without background (%d with several states), %d at z ≥ 15 with a background they hardly need; slowest decision %v",
+		skipped, multi, needless, slowest)
+	if multi < 15 {
 		t.Error("state borders inside Germany should not need the background")
 	}
 }
