@@ -54,6 +54,12 @@ public:
    */
   std::optional<Entry> Find(TraffLocation const & location, TrafficImpact const & impact);
 
+  /** Whether there is an entry, without marking it as used. */
+  bool Contains(TraffLocation const & location, TrafficImpact const & impact) const
+  {
+    return m_index.contains(MakeKey(location, impact));
+  }
+
   void Put(TraffLocation const & location, TrafficImpact const & impact, GlobalSimpleColoring const & decoded);
 
   /**

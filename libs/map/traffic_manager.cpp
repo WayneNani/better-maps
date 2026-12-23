@@ -17,6 +17,9 @@
 #include "base/assert.hpp"
 #include "base/logging.hpp"
 
+#include <algorithm>
+#include <tuple>
+
 using namespace std::chrono;
 
 namespace
@@ -129,11 +132,6 @@ void TrafficManager::SetStateListener(TrafficStateChangedFn const & onStateChang
 
 void TrafficManager::SetEnabled(bool enabled)
 {
-  /*
-   * Whether to notify interested parties that traffic data has been updated.
-   * This is based on the return value of RestoreCache().
-   */
-  bool notifyUpdate = false;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (enabled == IsEnabled())
@@ -147,9 +145,12 @@ void TrafficManager::SetEnabled(bool enabled)
       if (!m_storage && !IsTestMode())
       {
         m_storage = std::make_unique<traffxml::LocalStorage>(kTrafficXMLFileName);
-        notifyUpdate = RestoreCache();
-        m_lastStorageUpdate = steady_clock::now();
+        // Parsing the file takes a while: leave it to the worker thread.
+        m_isRestorePending = true;
       }
+      // Drape and the router have dropped everything when traffic was disabled.
+      m_isUpdatePending = true;
+      m_condition.notify_one();
     }
     ChangeState(enabled ? TrafficState::Enabled : TrafficState::Disabled);
     if (!enabled)
@@ -165,10 +166,7 @@ void TrafficManager::SetEnabled(bool enabled)
 
   if (enabled)
   {
-    if (notifyUpdate)
-      OnTrafficDataUpdate();
-    else
-      RecalculateSubscription(true);
+    RecalculateSubscription(true);
     m_canSetMode = false;
   }
   else
@@ -184,6 +182,7 @@ void TrafficManager::Clear()
 
     m_messageCache.clear();
     m_feedQueue.clear();
+    m_isRestorePending = false;
   }
   OnTrafficDataUpdate();
 }
@@ -478,52 +477,70 @@ void TrafficManager::Unsubscribe()
 bool TrafficManager::RestoreCache()
 {
   ASSERT(m_storage, ("m_storage cannot be null"));
-  pugi::xml_document document;
-  if (!m_storage->Load(document))
+
+  traffxml::TraffFeed feed;
   {
-    LOG(LWARNING, ("Failed to reload cache from storage"));
-    return false;
+    pugi::xml_document document;
+    if (!m_storage->Load(document))
+      LOG(LWARNING, ("Failed to reload cache from storage"));
+    else if (!traffxml::ParseTraff(document, m_dataSource, feed))
+      LOG(LWARNING, ("An error occurred parsing the cache file"));
   }
 
-  traffxml::TraffFeed feedIn;
-  traffxml::TraffFeed feedOut;
+  auto const now = traffic::IsoTime::Now();
+  std::erase_if(feed, [&now](traffxml::TraffMessage & message) { return message.IsExpired(now); });
+
   bool hasDecoded = false;
-  bool hasUndecoded = false;
-  if (traffxml::ParseTraff(document, m_dataSource, feedIn))
+  traffxml::TraffFeed undecoded;
+  std::lock_guard<std::mutex> lock(m_mutex);
+  // Clear() was called while the file was parsed.
+  if (!m_isRestorePending.exchange(false))
+    return false;
+  m_lastStorageUpdate = steady_clock::now();
+  for (auto & message : feed)
   {
-    while (!feedIn.empty())
-    {
-      traffxml::TraffMessage message;
-      std::swap(message, feedIn.front());
-      feedIn.erase(feedIn.begin());
+    // A map may have been replaced while the file was parsed.
+    if (std::any_of(message.m_decoded.begin(), message.m_decoded.end(),
+                    [](auto const & kv) { return !kv.first.GetInfo()->IsUpToDate(); }))
+      message.m_decoded.clear();
 
-      if (!message.IsExpired(traffic::IsoTime::Now()))
-      {
-        if (!message.m_decoded.empty())
-        {
-          hasDecoded = true;
-          m_traffDecoder->RememberDecoded(message);
-          // store message in cache
-          m_messageCache.insert_or_assign(message.m_id, message);
-        }
-        else
-        {
-          hasUndecoded = true;
-          // message needs decoding, prepare to enqueue
-          feedOut.push_back(message);
-        }
-      }
+    if (message.m_decoded.empty())
+    {
+      undecoded.push_back(std::move(message));
+      continue;
     }
-    if (!feedOut.empty())
-      m_feedQueue.insert(m_feedQueue.begin(), feedOut);
-    // update notification is caller’s responsibility
-    return hasDecoded && !hasUndecoded;
+    hasDecoded = true;
+    m_traffDecoder->RememberDecoded(message);
+    auto id = message.m_id;
+    m_messageCache.emplace(std::move(id), std::move(message));
   }
-  else
+  if (!undecoded.empty())
   {
-    LOG(LWARNING, ("An error occurred parsing the cache file"));
+    m_feedQueue.insert(m_feedQueue.begin(), std::move(undecoded));
+    m_isFeedQueueSortInvalid = true;
   }
-  return false;
+  return hasDecoded;
+}
+
+void TrafficManager::SaveCache()
+{
+  // Files must be written in the order of the snapshots.
+  std::lock_guard<std::mutex> storageLock(m_storageMutex);
+
+  std::map<std::string, traffxml::TraffMessage> messages;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // The file is still needed.
+    if (m_isRestorePending)
+      return;
+    messages = m_messageCache;
+    m_lastStorageUpdate = steady_clock::now();
+  }
+
+  pugi::xml_document document;
+  traffxml::GenerateTraff(messages, document);
+  if (!m_storage->Save(document))
+    LOG(LWARNING, ("Storing message cache to file failed."));
 }
 
 void TrafficManager::Poll()
@@ -538,7 +555,7 @@ void TrafficManager::ReceiveFeed(traffxml::TraffFeed feed)
 {
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_feedQueue.push_back(feed);
+    m_feedQueue.push_back(std::move(feed));
     m_isFeedQueueSortInvalid = true;
   }
   m_condition.notify_one();
@@ -596,66 +613,52 @@ bool TrafficManager::PurgeExpiredMessagesImpl()
 void TrafficManager::ConsolidateFeedQueue()
 {
   std::lock_guard<std::mutex> lock(m_mutex);
-  if (m_feedQueue.empty())
-    return;
-  for (size_t i = m_feedQueue.size() - 1; i <= 0; i--)
-    for (size_t j = m_feedQueue.size() - 1; j <= 0; j--)
+  if (m_feedQueue.size() > 1)
+    m_isFeedQueueSortInvalid = true;
+  traffxml::ConsolidateFeeds(m_feedQueue);
+}
+
+void TrafficManager::SortFeed(traffxml::TraffFeed & feed)
+{
+  std::vector<ms::LatLon> locations;
+  if (m_currentPositionLazy.second)
+    locations.push_back(mercator::ToLatLon(m_currentPositionLazy.first.m_position));
+  if (m_currentModelViewLazy.second)
+    locations.push_back(mercator::ToLatLon(m_currentModelViewLazy.first.ClipRect().Center()));
+
+  struct Key
+  {
+    int m_group;
+    double m_distance;
+    size_t m_index;
+  };
+  std::vector<Key> keys;
+  keys.reserve(feed.size());
+  for (size_t i = 0; i < feed.size(); ++i)
+  {
+    auto const & message = feed[i];
+    // put messages first which decode quickly: cancellations, and updates with a known location
+    Key key = {message.m_cancellation ? 0 : (m_traffDecoder->IsLocationKnown(message) ? 1 : 2), 0, i};
+    // sort the others by shortest distance between reference point and position/viewport
+    if (key.m_group == 2)
     {
-      if (i == j)
-        continue;
-      for (auto it_i = m_feedQueue[i].begin(); it_i != m_feedQueue[i].end(); )
-        for (auto it_j = m_feedQueue[j].end(); it_j != m_feedQueue[j].end(); )
-          if (it_i->m_id == it_j->m_id)
-          {
-            // dupe, remove older
-            if (it_i->m_updateTime < it_j->m_updateTime)
-            {
-              // standard case: i has the newer one
-              ++it_i;
-              it_j = m_feedQueue[j].erase(it_j);
-            }
-            else if (it_i->m_updateTime < it_j->m_updateTime)
-            {
-              // j has the newer one
-              it_i = m_feedQueue[i].erase(it_i);
-              ++it_j;
-            }
-            else if (i > j)
-            {
-              // same time, but feed i was received after j, keep i
-              ++it_i;
-              it_j = m_feedQueue[j].erase(it_j);
-            }
-            else
-            {
-              // same time, but feed j was received after i, keep j
-              ASSERT(i != j, ());
-              it_i = m_feedQueue[i].erase(it_i);
-              ++it_j;
-            }
-          }
+      key.m_distance = 4.5e+7;
+      // for simplification, we are skipping the via point
+      for (auto const * point : {&message.m_location->m_from, &message.m_location->m_at, &message.m_location->m_to})
+        for (auto const & location : locations)
+          if (*point)
+            key.m_distance = std::min(key.m_distance, ms::DistanceOnEarth((*point)->m_coordinates, location));
     }
-  // remove empty feeds from the beginning of the queue
-  while (!m_feedQueue.empty() && m_feedQueue.front().empty())
-    m_feedQueue.erase(m_feedQueue.begin());
-  // merge everything into the first vector
-  for (size_t i = 1; i < m_feedQueue.size(); i++)
-  {
-    if (m_feedQueue[i].empty())
-      continue;
-    m_feedQueue[0].insert(m_feedQueue[0].end(),
-              std::make_move_iterator(m_feedQueue[i].begin()),
-              std::make_move_iterator(m_feedQueue[i].end()));
-    m_feedQueue[i].clear();
+    keys.push_back(key);
   }
-  // remove empty feeds (any feeds after the first one are empty at this point)
-  if (!m_feedQueue.empty())
-  {
-    if (!m_feedQueue.front().empty())
-      m_feedQueue.resize(1);
-    else
-      m_feedQueue.clear();
-  }
+  std::sort(keys.begin(), keys.end(), [](Key const & a, Key const & b)
+  { return std::tie(b.m_group, b.m_distance, b.m_index) < std::tie(a.m_group, a.m_distance, a.m_index); });
+
+  traffxml::TraffFeed sorted;
+  sorted.reserve(feed.size());
+  for (auto const & key : keys)
+    sorted.push_back(std::move(feed[key.m_index]));
+  feed = std::move(sorted);
 }
 
 void TrafficManager::DecodeFirstMessage()
@@ -670,61 +673,11 @@ void TrafficManager::DecodeFirstMessage()
     // if we have no more feeds, return (nothing to do)
     if (m_feedQueue.empty())
       return;
-    if (m_isFeedQueueSortInvalid
-        && (m_currentPositionLazy.second || m_currentModelViewLazy.second))
-    {
-      std::sort(m_feedQueue.front().begin(), m_feedQueue.front().end(),
-                [this](const traffxml::TraffMessage & a, const traffxml::TraffMessage & b){
-        // return a < b
-        // put messages first which decode quickly: cancellations, and updates with same location
-        if (a.m_cancellation)
-          return !b.m_cancellation;
-        else if (b.m_cancellation)
-          return false;
-        auto aIt = m_messageCache.find(a.m_id);
-        auto bIt = m_messageCache.find(b.m_id);
-        if ((aIt != m_messageCache.end()) && (aIt->second.m_location == a.m_location))
-          return !((bIt != m_messageCache.end()) && (bIt->second.m_location == b.m_location));
-        else if ((bIt != m_messageCache.end()) && (bIt->second.m_location == b.m_location))
-          return false;
-        // sort by shortest distance between reference point and position/viewport
-        std::vector<ms::LatLon> locations;
-        if (m_currentPositionLazy.second)
-          locations.push_back(mercator::ToLatLon(m_currentPositionLazy.first.m_position));
-        if (m_currentModelViewLazy.second)
-          locations.push_back(mercator::ToLatLon(m_currentModelViewLazy.first.ClipRect().Center()));
-        double aDist = 4.5e+7;
-        double bDist = 4.5e+7;
-        for (auto const & [message, dist] : { std::pair{a, std::ref(aDist)}, {b, std::ref(bDist)} })
-        {
-          // messages without location first
-          if (!message.m_location)
-          {
-            dist.get() = 0;
-            continue;
-          }
-          // for simplification, we are skipping the via point
-          for (auto const & point : { message.m_location.value().m_from,
-              message.m_location.value().m_at,
-              message.m_location.value().m_to })
-          {
-            if (!point)
-              continue;
-            for (auto const & location : locations)
-            {
-              auto newdist = ms::DistanceOnEarth(point.value().m_coordinates, location);
-              if (newdist < dist.get())
-                dist.get() = newdist;
-            }
-          }
-        }
-        return aDist < bDist;
-      });
-      m_isFeedQueueSortInvalid = false;
-    }
-    // retrieve the first message from the first feed, remove it from the feed
-    std::swap(message, m_feedQueue.front().front());
-    m_feedQueue.front().erase(m_feedQueue.front().begin());
+    if (m_isFeedQueueSortInvalid.exchange(false))
+      SortFeed(m_feedQueue.front());
+    // The first message is the last one in the feed, see SortFeed().
+    message = std::move(m_feedQueue.front().back());
+    m_feedQueue.front().pop_back();
     // if the feed has no more messages, erase it (eager erase, as an empty queue is used as a condition later)
     if (m_feedQueue.front().empty())
       m_feedQueue.erase(m_feedQueue.begin());
@@ -750,15 +703,16 @@ void TrafficManager::DecodeFirstMessage()
   {
     std::lock_guard<std::mutex> lock(m_mutex);
 
-    // store message in cache
-    m_messageCache.insert_or_assign(message.m_id, message);
-
     for (auto & replaced : message.m_replaces)
     {
       auto it = m_messageCache.find(replaced);
       if (it != m_messageCache.cend())
         m_messageCache.erase(it);
     }
+
+    // store message in cache
+    auto id = message.m_id;
+    m_messageCache.insert_or_assign(std::move(id), std::move(message));
   }
   /*
    * TODO detect if we can do a quick update:
@@ -796,7 +750,10 @@ void TrafficManager::ThreadRoutine()
      * messages would likely require an announcement, making this a minor issue. A single round
      * (after a timeout) with no messages expired and an empty queue would not trigger an update.
      */
-    bool hasUpdates = false;
+    bool hasUpdates = m_isUpdatePending.exchange(false);
+
+    if (m_isRestorePending)
+      hasUpdates |= RestoreCache();
 
     if (!IsTestMode())
     {
@@ -888,7 +845,7 @@ bool TrafficManager::WaitForRequest()
   if (IsEnabled() && !IsPausedAndNotRouting())
   {
     // if we have feeds in the queue, return immediately
-    if (!m_feedQueue.empty())
+    if (!m_feedQueue.empty() || m_isRestorePending || m_isUpdatePending)
     {
       LOG(LINFO, ("feed queue not empty, returning immediately"));
       return true;
@@ -918,7 +875,8 @@ bool TrafficManager::WaitForRequest()
     // otherwise continue waiting if we are paused or disabled
     if (!IsEnabled() || m_isPaused)
       return false;
-    return (m_activeMwmsChanged && !IsTestMode()) || !m_feedQueue.empty();
+    return (m_activeMwmsChanged && !IsTestMode()) || !m_feedQueue.empty() || m_isRestorePending ||
+           m_isUpdatePending;
   });
 
   // check again if we got terminated while waiting (or woken up because we got terminated)
@@ -945,18 +903,7 @@ void TrafficManager::OnTrafficDataUpdate()
 
   {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto const currentTime = traffic::IsoTime::Now();
     feedQueueEmpty = m_feedQueue.empty();
-
-    // rebuild condition change times from cache
-    m_conditionChangeTimes.clear();
-    for (auto const & [id, message] : m_messageCache)
-    {
-      if (message.m_startTime && (message.m_startTime.value() > currentTime))
-        m_conditionChangeTimes.insert(message.m_startTime.value());
-      if (message.m_endTime && (message.m_endTime.value() > currentTime))
-        m_conditionChangeTimes.insert(message.m_endTime.value());
-    }
   }
   // Whether to notify the Drape engine of the update.
   bool notifyDrape = (feedQueueEmpty);
@@ -996,17 +943,7 @@ void TrafficManager::OnTrafficDataUpdate()
     updateStorage = false;
 
   if (updateStorage)
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    pugi::xml_document document;
-
-    traffxml::GenerateTraff(m_messageCache, document);
-    if (!m_storage->Save(document))
-      LOG(LWARNING, ("Storing message cache to file failed."));
-
-    m_lastStorageUpdate = steady_clock::now();
-  }
+    SaveCache();
 
   if (m_trafficUpdateCallbackFn)
     m_trafficUpdateCallbackFn.value()(feedQueueEmpty);
@@ -1047,6 +984,17 @@ void TrafficManager::OnTrafficDataUpdate()
     LOG(LINFO, ("New coloring of", changes.size(), "MWMs for Drape,", updated.size(), "MWMs with traffic"));
     SendToDrape(changes);
     m_lastDrapeUpdate = steady_clock::now();
+
+    // rebuild condition change times from cache
+    auto const currentTime = traffic::IsoTime::Now();
+    m_conditionChangeTimes.clear();
+    for (auto const & [id, message] : m_messageCache)
+    {
+      if (message.m_startTime && (message.m_startTime.value() > currentTime))
+        m_conditionChangeTimes.insert(message.m_startTime.value());
+      if (message.m_endTime && (message.m_endTime.value() > currentTime))
+        m_conditionChangeTimes.insert(message.m_endTime.value());
+    }
   }
 
   if (notifyObserver)

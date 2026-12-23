@@ -310,6 +310,14 @@ void TraffDecoder::DecodeMessage(traffxml::TraffMessage & message)
   }
 }
 
+bool TraffDecoder::IsLocationKnown(traffxml::TraffMessage const & message) const
+{
+  if (!message.m_location)
+    return true;
+  auto const impact = message.GetTrafficImpact();
+  return !impact || m_decodedLocations.Contains(*message.m_location, *impact);
+}
+
 void TraffDecoder::RememberDecoded(traffxml::TraffMessage const & message)
 {
   if (!message.m_location || message.m_decoded.empty())

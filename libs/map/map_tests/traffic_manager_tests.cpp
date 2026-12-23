@@ -15,6 +15,7 @@
 
 #include "storage/country_info_getter.hpp"
 
+#include "indexer/classificator_loader.hpp"
 #include "indexer/data_source.hpp"
 
 #include "platform/platform.hpp"
@@ -24,12 +25,17 @@
 #include "coding/internal/file_data.hpp"
 
 #include "base/file_name_utils.hpp"
+#include "base/logging.hpp"
+#include "base/timer.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -141,6 +147,7 @@ public:
 
   TrafficManagerTest() : m_dir("traffic_manager_test")
   {
+    classificator::Load();
     for (size_t i = 0; i < kMaps; ++i)
     {
       auto const name = MapName(i);
@@ -157,21 +164,11 @@ public:
     std::map<std::string, traffxml::TraffMessage> messages;
     for (size_t i = 0; i < kMaps; ++i)
     {
-      auto message = MakeMessage(MessageId(i));
-      message.m_location.emplace();
-      message.m_location->m_from.emplace();
-      message.m_location->m_from->m_coordinates = {53.9, 27.5};
-      message.m_location->m_to.emplace();
-      message.m_location->m_to->m_coordinates = {53.9, 27.6};
-      message.m_events.emplace_back();
-      message.m_events.back().m_class = traffxml::EventClass::Congestion;
-      message.m_events.back().m_type = traffxml::EventType::CongestionQueue;
+      auto message = MakeCongestion(MessageId(i));
       message.m_decoded[m_mwmIds[i]][{1, 0, 0}] = traffic::SpeedGroup::G1;
       messages.emplace(message.m_id, std::move(message));
     }
-    pugi::xml_document document;
-    traffxml::GenerateTraff(messages, document);
-    TEST(m_storage.Save(document), ());
+    Store(messages);
 
     RunInGui([this]
     {
@@ -214,6 +211,40 @@ public:
     message.m_receiveTime = message.m_updateTime = traffic::IsoTime::Now();
     message.m_expirationTime = traffic::IsoTime::SecondsFromNow(3600);
     return message;
+  }
+
+  static traffxml::TraffMessage MakeCongestion(std::string const & id)
+  {
+    auto message = MakeMessage(id);
+    message.m_location.emplace();
+    message.m_location->m_from.emplace();
+    message.m_location->m_from->m_coordinates = {53.9, 27.5};
+    message.m_location->m_to.emplace();
+    message.m_location->m_to->m_coordinates = {53.9, 27.6};
+    message.m_events.emplace_back();
+    message.m_events.back().m_class = traffxml::EventClass::Congestion;
+    message.m_events.back().m_type = traffxml::EventType::CongestionQueue;
+    return message;
+  }
+
+  /// Writes the file which is read when traffic is enabled for the first time.
+  void Store(std::map<std::string, traffxml::TraffMessage> const & messages)
+  {
+    pugi::xml_document document;
+    traffxml::GenerateTraff(messages, document);
+    TEST(m_storage.Save(document), ());
+  }
+
+  std::map<std::string, traffxml::TraffMessage> Load()
+  {
+    pugi::xml_document document;
+    TEST(m_storage.Load(document), ());
+    traffxml::TraffFeed feed;
+    TEST(traffxml::ParseTraff(document, m_dataSource, feed), ());
+    std::map<std::string, traffxml::TraffMessage> result;
+    for (auto & message : feed)
+      result.emplace(message.m_id, message);
+    return result;
   }
 
   void RunInGui(std::function<void()> const & fn)
@@ -321,7 +352,6 @@ UNIT_CLASS_TEST(TrafficManagerTest, RebuildsRouteOnlyIfAffected)
   TEST_EQUAL(TakeRebuildCount(), 0, ("the map of the route had no traffic any more"));
 
   m_manager->SetEnabled(true);
-  m_manager->PurgeExpiredMessages();
   Settle();
   TEST_EQUAL(GetColoredMaps(), kMaps - 2, ("everything is sent again"));
 }
@@ -364,5 +394,62 @@ UNIT_CLASS_TEST(TrafficManagerTest, NoRouteNoRebuild)
   Settle();
   TEST_EQUAL(GetColoredMaps(), kMaps, ());
   TEST_EQUAL(m_counters.m_calculated, 0, ());
+}
+
+// Reading and writing the file takes long with many messages. The UI thread must neither do this nor wait for it.
+UNIT_CLASS_TEST(TrafficManagerTest, StorageDoesNotBlock)
+{
+  std::map<std::string, traffxml::TraffMessage> messages;
+  for (size_t i = 0; i < 5000; ++i)
+  {
+    auto message = MakeCongestion(MessageId(i));
+    for (uint16_t segment = 0; segment < 2; ++segment)
+      message.m_decoded[m_mwmIds[i % kMaps]][{static_cast<uint32_t>(i), segment, 0}] = traffic::SpeedGroup::G1;
+    messages.emplace(message.m_id, std::move(message));
+  }
+  base::Timer timer;
+  Store(messages);
+  auto const writeMs = timer.ElapsedMilliseconds();
+  timer.Reset();
+  TEST_EQUAL(Load().size(), messages.size(), ());
+  auto const readMs = timer.ElapsedMilliseconds();
+
+  timer.Reset();
+  m_manager->SetEnabled(true);
+  auto const enableMs = timer.ElapsedMilliseconds();
+
+  // Something the UI thread does often, and which needs the mutex.
+  uint64_t longestMs = 0;
+  base::Timer total;
+  while (total.ElapsedMilliseconds() < 3 * (readMs + writeMs))
+  {
+    timer.Reset();
+    std::set<MwmSet::MwmId> activeMwms;
+    m_manager->GetActiveMwms(activeMwms);
+    longestMs = std::max<uint64_t>(longestMs, timer.ElapsedMilliseconds());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  LOG(LINFO,
+      ("MEASURE read", readMs, "ms, write", writeMs, "ms, enable", enableMs, "ms, longest wait", longestMs, "ms"));
+  Settle();
+  TEST_EQUAL(m_manager->GetMessageCache().size(), messages.size(), ());
+  TEST_EQUAL(Load().size(), messages.size(), ());
+  TEST_LESS(enableMs, readMs / 2, ());
+  TEST_LESS(longestMs, writeMs, ());
+}
+
+// Messages received before the file was read are newer.
+UNIT_CLASS_TEST(TrafficManagerTest, RestoreKeepsNewerMessages)
+{
+  auto cancellation = MakeMessage("test:cancel");
+  cancellation.m_cancellation = true;
+  cancellation.m_replaces.push_back(MessageId(0));
+  m_manager->ReceiveFeed({cancellation});
+  m_manager->SetEnabled(true);
+  Settle();
+  TEST_EQUAL(GetColoredMaps(), kMaps - 1, ());
+  auto const stored = Load();
+  TEST(!stored.contains(MessageId(0)), ());
+  TEST(stored.contains(MessageId(1)), ());
 }
 }  // namespace traffic_manager_tests

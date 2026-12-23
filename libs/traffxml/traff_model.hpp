@@ -511,6 +511,17 @@ struct TraffResponse
 void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta, std::optional<traffic::Condition> condition,
                                traffic::TrafficInfo::GlobalColoring & target);
 
+/**
+ * @brief Merges all feeds into one, without duplicates.
+ *
+ * If a message is present in more than one feed, only the one with the newest update time is kept (if two messages have
+ * the same ID and update time, the one in the feed with the higher index).
+ *
+ * @param feeds The feeds in the order in which they were received. Contains one feed afterwards, or none if there are no
+ * messages.
+ */
+void ConsolidateFeeds(std::vector<TraffFeed> & feeds);
+
 std::string DebugPrint(Directionality directionality);
 std::string DebugPrint(Ramps ramps);
 std::string DebugPrint(RoadClass roadClass);

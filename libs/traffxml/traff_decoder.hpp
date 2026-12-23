@@ -74,6 +74,13 @@ public:
   void DecodeMessage(traffxml::TraffMessage & message);
 
   /**
+   * @brief Whether `DecodeMessage()` can answer without decoding the location, i.e. quickly.
+   *
+   * To be called on the same thread as `DecodeMessage()`.
+   */
+  bool IsLocationKnown(traffxml::TraffMessage const & message) const;
+
+  /**
    * @brief Remembers the segments of a message which was decoded in an earlier session.
    *
    * To be called on the same thread as `DecodeMessage()`.

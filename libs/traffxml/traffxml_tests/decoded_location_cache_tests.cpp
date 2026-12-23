@@ -80,7 +80,10 @@ UNIT_TEST(DecodedLocationCache_FindsSameLocation)
   auto const location = MakeLocation(50.5, 8.5);
   auto const coloring = MakeColoring(mwmId, 3);
   TEST(!cache.Find(location, kSlow), ());
+  TEST(!cache.Contains(location, kSlow), ());
   cache.Put(location, kSlow, coloring);
+  TEST(cache.Contains(location, kSlow), ());
+  TEST(!cache.Contains(location, kClosed), ());
 
   auto entry = cache.Find(location, kSlow);
   TEST(entry, ());

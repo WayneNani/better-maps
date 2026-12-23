@@ -381,18 +381,22 @@ private:
   /**
    * @brief Restores the message cache from file storage.
    *
-   * @note The caller must lock `m_mutex` prior to calling this function, as it makes unprotected
-   * changes to shared data structures.
+   * Messages without a decoded location are added to the queue. Messages which were received in the meantime are not
+   * replaced.
    *
-   * @note The return value indicates whether actions related to a traffic update should be taken,
-   * such as notifying the routing and drape engine. It is true if at least one message with a
-   * decoded location was read, and no messages without decoded locations. If messages without a
-   * decoded location were read, the return value is false, as the location decoding will trigger
-   * updates by itself. If errors occurred and no messages are read, the return value is also false.
+   * Must be called on the traffic worker thread, without holding `m_mutex`.
    *
-   * @return True if a traffic update needs to be sent, false if not
+   * @return True if at least one message with a decoded location was read, i.e. a traffic update needs to be sent.
    */
   bool RestoreCache();
+
+  /**
+   * @brief Writes the message cache to file storage.
+   *
+   * The caller must not hold `m_mutex`: it is locked only while the messages are copied, not while they are converted
+   * and written.
+   */
+  void SaveCache();
 
   /**
    * @brief Polls all traffic services for updates.
@@ -422,6 +426,16 @@ private:
    * are discarded.
    */
   void ConsolidateFeedQueue();
+
+  /**
+   * @brief Sorts a feed by the order in which its messages should be decoded, the first one being at the end.
+   *
+   * Cancellations and messages which can be decoded quickly come first, then those near the current position or the
+   * viewport.
+   *
+   * Must be called on the traffic worker thread. The caller must hold `m_mutex`.
+   */
+  void SortFeed(traffxml::TraffFeed & feed);
 
   /**
    * @brief Removes the first message from the first feed and decodes it.
@@ -764,6 +778,21 @@ private:
    * Used to persist the TraFF message cache between sessions.
    */
   std::unique_ptr<traffxml::LocalStorage> m_storage;
+
+  /**
+   * @brief Whether the worker thread has yet to call `RestoreCache()`. Until then, the file must not be overwritten.
+   */
+  std::atomic<bool> m_isRestorePending = false;
+
+  /**
+   * @brief Whether the worker thread should send the current coloring, even if no messages are received.
+   */
+  std::atomic<bool> m_isUpdatePending = false;
+
+  /**
+   * @brief Held while the message cache is written. Must be locked before `m_mutex`.
+   */
+  std::mutex m_storageMutex;
 
   /**
    * @brief The TraFF decoder instance.

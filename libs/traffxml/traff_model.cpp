@@ -223,6 +223,42 @@ void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta,
   }
 }
 
+void ConsolidateFeeds(std::vector<TraffFeed> & feeds)
+{
+  if (feeds.empty() || (feeds.size() == 1 && !feeds.front().empty()))
+    return;
+
+  // Where the message to keep is: feed and index in the feed.
+  std::unordered_map<std::string_view, std::pair<size_t, size_t>> newest;
+  for (size_t i = 0; i < feeds.size(); ++i)
+    for (size_t j = 0; j < feeds[i].size(); ++j)
+    {
+      auto const & message = feeds[i][j];
+      auto const [it, isNew] = newest.try_emplace(message.m_id, i, j);
+      if (!isNew && !(message.m_updateTime < feeds[it->second.first][it->second.second].m_updateTime))
+        it->second = {i, j};
+    }
+
+  // The keys refer to the messages, i.e. decide first and move afterwards.
+  std::vector<std::vector<bool>> keep(feeds.size());
+  for (size_t i = 0; i < feeds.size(); ++i)
+    keep[i].resize(feeds[i].size());
+  for (auto const & [id, position] : newest)
+    keep[position.first][position.second] = true;
+
+  TraffFeed merged;
+  merged.reserve(newest.size());
+  newest.clear();
+  for (size_t i = 0; i < feeds.size(); ++i)
+    for (size_t j = 0; j < feeds[i].size(); ++j)
+      if (keep[i][j])
+        merged.push_back(std::move(feeds[i][j]));
+
+  feeds.clear();
+  if (!merged.empty())
+    feeds.push_back(std::move(merged));
+}
+
 /*
 string DebugPrint(LinearSegmentSource source)
 {
