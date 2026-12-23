@@ -5,6 +5,7 @@
 // This implementation shows what the relay is supposed to do:
 //   - forward the opaque encapsulated request to the configured gateway, with no client
 //     information (no X-Forwarded-For, no User-Agent, no cookies),
+//   - prove to the gateway that the request comes through the relay (shared secret in a header),
 //   - forward the gateway's key configuration (so that all clients get the same keys),
 //   - limit the request rate per client address (the gateway cannot do this, it does not see
 //     addresses). The rate limiter state is the only per-client state; it is kept in memory and
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/ohttp"
+	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/server"
 )
 
 // Config holds the relay settings.
@@ -31,6 +33,7 @@ type Config struct {
 	Burst      int           // bucket size per client address
 	MaxBody    int64         // maximum size of an encapsulated request
 	KeysTTL    time.Duration // cache lifetime of the key configuration
+	Secret     string        // sent to the gateway in the header Relay-Secret, if set
 }
 
 // DefaultConfig returns limits for the reporting client: about 4 bundles per hour are expected,
@@ -134,7 +137,8 @@ func (r *Relay) handleRelay(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	// A fresh request: only the media type is forwarded.
+	// A fresh request: only the media type is forwarded. The secret says "from the relay" and is the same for all
+	// clients.
 	out, err := http.NewRequestWithContext(req.Context(), http.MethodPost, r.cfg.GatewayURL, bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "bad gateway", http.StatusBadGateway)
@@ -142,6 +146,9 @@ func (r *Relay) handleRelay(w http.ResponseWriter, req *http.Request) {
 	}
 	out.Header.Set("Content-Type", ohttp.ContentTypeRequest)
 	out.Header.Set("User-Agent", "") // suppress Go's default User-Agent as well
+	if r.cfg.Secret != "" {
+		out.Header.Set(server.RelaySecretHeader, r.cfg.Secret)
+	}
 	resp, err := r.HTTP.Do(out)
 	if err != nil {
 		http.Error(w, "bad gateway", http.StatusBadGateway)

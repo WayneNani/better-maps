@@ -122,20 +122,22 @@ type Segment struct {
 	To          aggregate.LatLon `json:"to"`
 	WindowStart time.Time        `json:"window_start"`
 	WindowEnd   time.Time        `json:"window_end"`
-	Reports     int              `json:"reports"`
-	SpeedKmh    float64          `json:"speed_kmh"`
-	RefSpeedKmh float64          `json:"ref_speed_kmh"`
-	RefSource   string           `json:"ref_source"` // "observed" or "road_class_default"
-	Ratio       float64          `json:"ratio"`
-	SlowShare   float64          `json:"slow_share"`
-	SlowShareSE float64          `json:"slow_share_se"`
-	State       string           `json:"state"`
-	Confident   bool             `json:"confident"`
-	Congested   bool             `json:"congested"`
-	TraffEvent  string           `json:"traff_event,omitempty"`
-	FirstSeen   time.Time        `json:"first_seen"`
-	Updated     time.Time        `json:"updated"`
-	Expires     time.Time        `json:"expires"`
+	// Reports is a lower bound (see coarseCount). The statistics below are rounded so far that the exact number of
+	// reports cannot be calculated from them.
+	Reports     int       `json:"reports"`
+	SpeedKmh    float64   `json:"speed_kmh"`
+	RefSpeedKmh float64   `json:"ref_speed_kmh"`
+	RefSource   string    `json:"ref_source"` // "observed" or "road_class_default"
+	Ratio       float64   `json:"ratio"`
+	SlowShare   float64   `json:"slow_share"`
+	SlowShareSE float64   `json:"slow_share_se"`
+	State       string    `json:"state"`
+	Confident   bool      `json:"confident"`
+	Congested   bool      `json:"congested"`
+	TraffEvent  string    `json:"traff_event,omitempty"`
+	FirstSeen   time.Time `json:"first_seen"`
+	Updated     time.Time `json:"updated"`
+	Expires     time.Time `json:"expires"`
 }
 
 // Document is the JSON export.
@@ -151,6 +153,20 @@ type Document struct {
 func round(v float64, digits int) float64 {
 	p := math.Pow(10, float64(digits))
 	return math.Round(v*p) / p
+}
+
+// coarseCount rounds a number of reports down to 10, 20, 50, 100, 200, 500, …, but not below k. The exact number would
+// tell somebody who adds reports of their own how many real ones there were.
+func coarseCount(n, k int) int {
+	res := k
+	for step := 10; step <= n; step *= 10 {
+		for _, f := range []int{1, 2, 5} {
+			if v := f * step; v <= n {
+				res = max(res, v)
+			}
+		}
+	}
+	return res
 }
 
 // JSON renders all publications (including free-flowing segments) as JSON.
@@ -182,13 +198,13 @@ func JSON(pubs []aggregate.Publication, bbox *BBox, cfg aggregate.Config, now ti
 			To:          aggregate.LatLon{Lat: round(p.To.Lat, 6), Lon: round(p.To.Lon, 6)},
 			WindowStart: p.WindowStart.UTC(),
 			WindowEnd:   p.WindowEnd.UTC(),
-			Reports:     p.Reports,
-			SpeedKmh:    round(p.Speed, 1),
-			RefSpeedKmh: round(p.RefSpeed, 1),
+			Reports:     coarseCount(p.Reports, cfg.K),
+			SpeedKmh:    round(p.Speed, 0),
+			RefSpeedKmh: round(p.RefSpeed, 0),
 			RefSource:   src,
-			Ratio:       round(p.Ratio, 3),
-			SlowShare:   round(p.SlowShare, 3),
-			SlowShareSE: round(p.SlowShareSE, 3),
+			Ratio:       round(p.Ratio, 1),
+			SlowShare:   round(p.SlowShare, 1),
+			SlowShareSE: round(p.SlowShareSE, 1),
 			State:       p.State.String(),
 			Confident:   p.Confident,
 			Congested:   p.Congested(),

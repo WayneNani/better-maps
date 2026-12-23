@@ -126,7 +126,7 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 	// Crowd-sourced congestion comes last: official messages win over crowd data.
 	if cfg.CrowdURL != "" {
 		cs, err := crowd.NewSource(crowd.Config{
-			URL: cfg.CrowdURL, Interval: cfg.CrowdInterval, Timeout: cfg.CrowdTimeout, UserAgent: cfg.UserAgent,
+			URL: cfg.CrowdURL, Token: cfg.CrowdToken, Interval: cfg.CrowdInterval, Timeout: cfg.CrowdTimeout, UserAgent: cfg.UserAgent,
 			Merge: crowd.MergeOptions{Tolerance: float64(cfg.CrowdMergeDistance), MaxLength: float64(cfg.CrowdMaxLength)},
 		})
 		if err != nil {

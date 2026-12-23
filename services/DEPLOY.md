@@ -162,7 +162,9 @@ keine eigene CA. Preis: ohne VPN keine Serverdienste (die App fällt still auf i
 **Relay und Gateway von verschiedenen Betreibern** laufen: das Relay sieht IP-Adressen, aber keine Inhalte, das
 Gateway Inhalte, aber keine IPs. Ein Relay im selben Homelab (z. B. das OHTTP-Relay der Praxislotse-Demo) gehört
 demselben Betreiber und hebt diese Trennung auf; es ist dafür nicht geeignet. Betrieb erst, wenn ein unabhängiges
-Relay feststeht; das Gateway passt dann als weiterer Pfad (`/crowd`) in dasselbe Schema.
+Relay feststeht; das Gateway passt dann als weiterer Pfad (`/crowd`) in dasselbe Schema. Dann auch
+`CROWD_RELAY_SECRET_FILE` setzen (sonst kann jeder am Relay vorbei senden) und den Export mit `CROWD_EXPORT_TOKEN_FILE` /
+`TRAFF_CROWD_TOKEN_FILE` schließen.
 
 ## Vor dem Livegang noch offen
 

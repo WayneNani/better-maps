@@ -287,3 +287,18 @@ func TestCrowd(t *testing.T) {
 		t.Errorf("interval without URL: %v", err)
 	}
 }
+
+func TestCrowdToken(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte("abc\n"), 0o600)
+	c, err := Parse(nil, env(map[string]string{"TRAFF_CROWD_TOKEN_FILE": f}), io.Discard)
+	if err != nil || c.CrowdToken != "abc" {
+		t.Errorf("%q %v", c.CrowdToken, err)
+	}
+	os.WriteFile(f, []byte("two\nlines\n"), 0o600)
+	for _, bad := range []string{f, f + "-missing"} {
+		if _, err := Parse(nil, env(map[string]string{"TRAFF_CROWD_TOKEN_FILE": bad}), io.Discard); err == nil || strings.Contains(err.Error(), "lines") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}

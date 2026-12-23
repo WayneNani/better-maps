@@ -61,6 +61,7 @@ type Config struct {
 
 	// Crowd-sourced congestion from services/crowd-traffic (empty URL = disabled).
 	CrowdURL           string
+	CrowdToken         string // Bearer token for its export, empty = none
 	CrowdInterval      time.Duration
 	CrowdTimeout       time.Duration
 	CrowdMergeDistance int // metres, 0 = one message per tile
@@ -197,6 +198,7 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.IntVar(&c.DedupDistance, "dedup-distance", intEnv("TRAFF_DEDUP_DISTANCE", DefaultDedupDistance), "maximum distance in metres between duplicates (env TRAFF_DEDUP_DISTANCE)")
 	fs.IntVar(&c.DedupSpatialDistance, "dedup-spatial-distance", intEnv("TRAFF_DEDUP_SPATIAL_DISTANCE", DefaultDedupSpatialDistance), "maximum distance in metres for congestion duplicates without road reference, 0 = disabled (env TRAFF_DEDUP_SPATIAL_DISTANCE)")
 	fs.StringVar(&c.CrowdURL, "crowd-url", envString(env, "TRAFF_CROWD_URL", ""), "base URL of the crowd-traffic server, empty = disabled (env TRAFF_CROWD_URL)")
+	crowdTokenFile := fs.String("crowd-token-file", envString(env, "TRAFF_CROWD_TOKEN_FILE", ""), "file with the Bearer token for the export of the crowd-traffic server (env TRAFF_CROWD_TOKEN_FILE)")
 	fs.DurationVar(&c.CrowdInterval, "crowd-interval", durEnv("TRAFF_CROWD_INTERVAL", crowd.DefaultInterval), "interval for fetching the crowd source (env TRAFF_CROWD_INTERVAL)")
 	fs.DurationVar(&c.CrowdTimeout, "crowd-timeout", durEnv("TRAFF_CROWD_TIMEOUT", crowd.DefaultTimeout), "timeout for downloading the crowd export (env TRAFF_CROWD_TIMEOUT)")
 	fs.IntVar(&c.CrowdMergeDistance, "crowd-merge-distance", intEnv("TRAFF_CROWD_MERGE_DISTANCE", crowd.DefaultMergeDistance), "maximum gap in metres between adjacent congested tiles that are merged, 0 = no merging (env TRAFF_CROWD_MERGE_DISTANCE)")
@@ -247,6 +249,13 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	}
 	if c.ReloadTokens < 0 {
 		errs = append(errs, errors.New("reload-tokens must be >= 0"))
+	}
+	if *crowdTokenFile != "" {
+		data, err := os.ReadFile(*crowdTokenFile)
+		c.CrowdToken = strings.TrimSpace(string(data))
+		if err != nil || c.CrowdToken == "" || strings.ContainsAny(c.CrowdToken, " \t\r\n") {
+			errs = append(errs, fmt.Errorf("crowd token file %s: unreadable, empty or more than one token", *crowdTokenFile))
+		}
 	}
 	if c.CrowdURL != "" {
 		if _, err := crowd.ExportURL(c.CrowdURL); err != nil {

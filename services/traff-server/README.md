@@ -198,6 +198,7 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-dedup-distance` | `TRAFF_DEDUP_DISTANCE` | `500` | Höchstabstand in Metern, bis zu dem zwei Meldungen als derselbe Ort gelten |
 | `-dedup-spatial-distance` | `TRAFF_DEDUP_SPATIAL_DISTANCE` | `250` | Höchstabstand in Metern für Stau-Dubletten ohne Straßennummer (Crowd-Daten), `0` = aus |
 | `-crowd-url` | `TRAFF_CROWD_URL` | leer = aus | Basis-URL des Crowd-Servers, z. B. `http://crowd-traffic:8080`; abgerufen wird `/v1/segments` (eine Query wie `?bbox=…` bleibt erhalten) |
+| `-crowd-token-file` | `TRAFF_CROWD_TOKEN_FILE` | – | Datei mit dem Bearer-Token für den Export, falls der Crowd-Server eines verlangt (`CROWD_EXPORT_TOKEN_FILE`) |
 | `-crowd-interval` | `TRAFF_CROWD_INTERVAL` | `2m` | eigenes Abrufintervall der Crowd-Quelle (mind. 10 s), unabhängig von `poll-interval` |
 | `-crowd-timeout` | `TRAFF_CROWD_TIMEOUT` | `20s` | Zeitlimit für einen Abruf |
 | `-crowd-merge-distance` | `TRAFF_CROWD_MERGE_DISTANCE` | `25` | Toleranz in Metern zwischen Ausfahrts- und Einfahrtspunkt benachbarter Stau-Kacheln; `0` = nicht zusammenfassen (eine Meldung pro Kachel) |

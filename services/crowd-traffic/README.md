@@ -58,12 +58,40 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-k` | `CROWD_K` | `10` | Mindestzahl Meldungen pro Abschnitt und Fenster |
 | `-coverage` | `CROWD_COVERAGE` | `47.2,5.8,55.1,15.1` | angenommenes Gebiet (`minLat,minLon,maxLat,maxLon` oder `world`) |
 | `-date-skew` | `CROWD_DATE_SKEW` | `5m` | erlaubte Abweichung des `Date`-Headers (Replay-Schutz) |
+| `-relay-secret-file` | `CROWD_RELAY_SECRET_FILE` | – | Datei mit den gemeinsamen Geheimnissen von Relay und Gateway (siehe unten); ohne sie warnt der Server beim Start |
+| `-export-token-file` | `CROWD_EXPORT_TOKEN_FILE` | – | Datei mit Bearer-Tokens für `/v1/segments` und `/v1/traff`; ohne sie sind beide offen |
 | `-rate-limit`, `-rate-burst` | `CROWD_RATE_LIMIT`, `CROWD_RATE_BURST` | `200`, `400` | globales Limit des Gateways (Anfragen/s); pro Client begrenzt das Relay |
 | `-tick` | `CROWD_TICK` | `5s` | Intervall der Fensterauswertung |
 | `-summary-interval` | `CROWD_SUMMARY_INTERVAL` | `15m` | Zähler-Zusammenfassung im Log (`0` = aus) |
 | `-log-level` | `CROWD_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
-`ohttp-relay`: `-listen` (`RELAY_LISTEN`, `:8090`), `-gateway` (`RELAY_GATEWAY`), `-per-hour` (30), `-burst` (10).
+`ohttp-relay`: `-listen` (`RELAY_LISTEN`, `:8090`), `-gateway` (`RELAY_GATEWAY`), `-secret-file` (`RELAY_SECRET_FILE`),
+`-per-hour` (30), `-burst` (10).
+
+### Geheimnis zwischen Relay und Gateway
+
+Das Gateway sieht keine Clients und kann sie nicht einzeln begrenzen; das macht das Relay. Ist das Gateway öffentlich
+erreichbar, könnte jeder am Relay vorbei senden. **Im Betrieb deshalb immer setzen:**
+
+```sh
+openssl rand -hex 32 >relay-secret && chmod 600 relay-secret
+```
+
+- Das Relay schickt das Geheimnis im Header `Relay-Secret` (`cmd/ohttp-relay`: `RELAY_SECRET_FILE`; bei einem fremden
+  Relay-Dienst als fester zusätzlicher Header zum Ziel konfigurieren). Einen gleichnamigen Header des Clients leitet
+  es nicht weiter.
+- Das Gateway (`CROWD_RELAY_SECRET_FILE`) lehnt `POST /gateway` ohne oder mit falschem Geheimnis mit `403` ab, bevor das
+  globale Ratenlimit zählt (Zähler `relay_rejected` in `/healthz`). Vergleich in konstanter Zeit.
+- Eine Zeile je Geheimnis (mindestens 32 Zeichen, `#` = Kommentar), alle gelten. Wechseln: neues als zweite Zeile ins Gateway,
+  Gateway neu starten, dann das Relay umstellen, dann die alte Zeile löschen.
+- Eine angegebene, aber fehlende, leere oder zu kurze Datei verhindert den Start.
+- Das Geheimnis ist für alle Clients gleich und verrät dem Gateway nichts über sie. Verbindung Relay → Gateway nur über TLS.
+  `GET /ohttp-keys` bleibt offen (öffentliche Schlüssel).
+
+### Token für den Export
+
+Holt nur der eigene `traff-server` die Daten ab, den Export schließen: `CROWD_EXPORT_TOKEN_FILE` hier und
+`TRAFF_CROWD_TOKEN_FILE` dort (dasselbe Token, Format wie oben).
 
 ## Schnittstellen
 
@@ -116,16 +144,19 @@ gemeldeten Staus (nur `confident` und nicht frei). Für die künftige Quelle in 
     "id": "org.bettermaps.crowd:17/70420/43010/W-E/MOTORWAY", "tile": [17, 70420, 43010],
     "entry": "W", "exit": "E", "road_class": "MOTORWAY",
     "from": {"lat": 52.478778, "lon": 13.414307}, "to": {"lat": 52.478647, "lon": 13.417053},
-    "window_start": "2026-10-26T08:00:00Z", "window_end": "2026-10-26T08:15:00Z", "reports": 17,
-    "speed_kmh": 6.4, "ref_speed_kmh": 100, "ref_source": "road_class_default", "ratio": 0.064,
-    "slow_share": 0.9, "slow_share_se": 0.07, "state": "STATIONARY_TRAFFIC", "confident": true,
+    "window_start": "2026-10-26T08:00:00Z", "window_end": "2026-10-26T08:15:00Z", "reports": 10,
+    "speed_kmh": 6, "ref_speed_kmh": 100, "ref_source": "road_class_default", "ratio": 0.1,
+    "slow_share": 0.9, "slow_share_se": 0.1, "state": "STATIONARY_TRAFFIC", "confident": true,
     "congested": true, "traff_event": "CONGESTION_STATIONARY_TRAFFIC",
     "first_seen": "2026-10-26T08:05:00Z", "updated": "2026-10-26T08:20:00Z", "expires": "2026-10-26T08:40:00Z"
   }]
 }
 ```
 
-`reports` ist immer ≥ k; Abschnitte unter k erscheinen nirgends.
+`reports` ist eine Untergrenze: die Zahl der Meldungen, abgerundet auf 10, 20, 50, 100, 200, 500, …, aber mindestens k.
+Abschnitte unter k erscheinen nirgends. Auch die übrigen Statistikwerte sind grob gerundet (ganze km/h, Anteile auf 0,1),
+weil sich die genaue Zahl sonst aus ihnen zurückrechnen ließe. Für `state`, `confident` und `congested` rechnet der Server
+mit den genauen Werten.
 
 **`GET /healthz`** – nur aggregierte Zähler: Anfragen, angenommene/abgelehnte Bündel (nach Grund), Replays,
 Datumsfehler, angenommene Meldungen, ausgewertete Fenster, Abschnitte über/unter k, Speicherbelegung

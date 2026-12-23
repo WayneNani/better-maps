@@ -84,6 +84,8 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.IntVar(&s.RateBurst, "rate-burst", int(num("CROWD_RATE_BURST", float64(s.RateBurst))), "burst of the global rate limit (env CROWD_RATE_BURST)")
 	fs.DurationVar(&c.TickInterval, "tick", dur("CROWD_TICK", 5*time.Second), "interval of window evaluation (env CROWD_TICK)")
 	fs.DurationVar(&c.SummaryInterval, "summary-interval", dur("CROWD_SUMMARY_INTERVAL", 15*time.Minute), "interval of the counter summary in the log, 0 = off (env CROWD_SUMMARY_INTERVAL)")
+	relaySecretFile := fs.String("relay-secret-file", str("CROWD_RELAY_SECRET_FILE", ""), "file with the secrets (one per line, all valid) that the relay sends in the header Relay-Secret; without it anybody can send past the relay (env CROWD_RELAY_SECRET_FILE)")
+	exportTokenFile := fs.String("export-token-file", str("CROWD_EXPORT_TOKEN_FILE", ""), "file with the Bearer tokens (one per line, all valid) for /v1/segments and /v1/traff, empty = open (env CROWD_EXPORT_TOKEN_FILE)")
 	level := fs.String("log-level", str("CROWD_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env CROWD_LOG_LEVEL)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -120,6 +122,20 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 		errs = append(errs, fmt.Errorf("coverage: %w", err))
 	} else {
 		s.Rules.Coverage = b
+	}
+
+	for _, f := range []struct {
+		name, path string
+		dst        *[]string
+	}{{"relay secret file", *relaySecretFile, &s.RelaySecrets}, {"export token file", *exportTokenFile, &s.ExportTokens}} {
+		if f.path == "" {
+			continue
+		}
+		v, err := ReadSecrets(f.path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", f.name, err))
+		}
+		*f.dst = v
 	}
 
 	key := str("CROWD_OHTTP_MASTER_KEY", "")

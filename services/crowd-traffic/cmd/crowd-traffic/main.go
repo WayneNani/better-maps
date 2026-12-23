@@ -49,6 +49,9 @@ func run(ctx context.Context, args []string, env func(string) string, stderr io.
 	if cfg.MasterKeyGenerated {
 		logger.Warn("no OHTTP master key configured (CROWD_OHTTP_MASTER_KEY); using a random key, clients must refetch keys after every restart")
 	}
+	if len(cfg.Server.RelaySecrets) == 0 {
+		logger.Warn("no relay secret configured (CROWD_RELAY_SECRET_FILE): anybody can send reports past the relay and its rate limit")
+	}
 	keys, err := ohttp.NewKeyRing(cfg.MasterKey, cfg.KeyPeriod)
 	if err != nil {
 		return err

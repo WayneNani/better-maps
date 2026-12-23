@@ -245,7 +245,9 @@ verschwundene Meldungen selbst auf. Format und Endpunkte: `services/crowd-traffi
   Fastly oder Cloudflare, oder eine Partnerorganisation), sonst ist OHTTP wirkungslos. Es leitet nur den
   verschlüsselten Body und `Content-Type` weiter (kein `X-Forwarded-For`, kein User-Agent), begrenzt die Rate
   pro IP-Adresse (IPv6 pro /64) und reicht die Schlüsselkonfiguration durch. `cmd/ohttp-relay` ist eine
-  Entwicklungsversion davon.
+  Entwicklungsversion davon. Relay und Gateway teilen ein Geheimnis (Header `Relay-Secret`,
+  `CROWD_RELAY_SECRET_FILE`): Das Gateway nimmt dann nur Anfragen an, die über das Relay kommen, sonst ließe sich
+  dessen Ratenlimit umgehen. Das Geheimnis ist für alle Clients gleich und unterscheidet sie nicht.
 - **Kryptographie:** HPKE (RFC 9180) mit DHKEM(X25519, HKDF-SHA256); angeboten werden
   HKDF-SHA256 + AES-128-GCM und HKDF-SHA256 + ChaCha20-Poly1305. Binary HTTP (RFC 9292), known-length.
 - **Bibliothek:** HPKE aus `github.com/cloudflare/circl` v1.6.5 (BSD-3-Clause, von Cloudflare aktiv gepflegt). Die
@@ -279,10 +281,15 @@ verschwundene Meldungen selbst auf. Format und Endpunkte: `services/crowd-traffi
 | Entschlüsselte Anfrage (Klartext) | Gateway, ein Puffer | bis zum Ende der Anfrage, danach mit Nullen überschrieben |
 | **Einzelne Meldung** | – | **nie gespeichert**; nur Zähler werden erhöht |
 | Zähler pro Abschnitt und offenem Fenster (7 Klassen + Kantenhistogramm) | Arbeitsspeicher | bis zur Auswertung (≤ 20 min nach Fensterbeginn); unter k danach spurlos gelöscht |
-| Veröffentlichung (Zustand, Median, n) | Arbeitsspeicher, Export | 20 min ab Auswertung (oder bis zur nächsten) |
+| Veröffentlichung (Zustand, Median, n; im Export gerundet, siehe unten) | Arbeitsspeicher, Export | 20 min ab Auswertung (oder bis zur nächsten) |
 | Freifluss-Referenz (abklingendes Histogramm, nur aus Fenstern ≥ k) | Arbeitsspeicher | 14 Tage ohne neue Daten |
 | Replay-Cache (Hash von `enc`) | Arbeitsspeicher | 10 min |
 | Logs | stdout | nur Start/Stopp und aggregierte Zähler; keine IP, kein User-Agent, keine Meldungsinhalte |
+
+Der Export (`/v1/segments`) nennt die Zahl der Meldungen nur als Untergrenze (10, 20, 50, 100, …, mindestens k) und
+Geschwindigkeiten und Anteile gerundet (ganze km/h, 0,1), damit niemand aus den Statistikwerten auf die genaue Zahl
+schließen kann. Er lässt sich mit einem Token schließen (`CROWD_EXPORT_TOKEN_FILE`), wenn ihn nur der eigene
+`traff-server` braucht.
 
 Es gibt keine Datenbank und keine Dateien; ein Neustart löscht alles (die Referenzen beginnen wieder beim
 Straßenklassen-Standard). Ein Test stellt sicher, dass nach der Auswertung keine Spur eines Abschnitts unter
@@ -292,7 +299,9 @@ IP-Adressen oder User-Agents enthalten.
 ## 10. Missbrauchsschutz ohne Identifikatoren
 
 1. **Ratenlimit am Relay** pro IP-Adresse (Standard: 30 Anfragen pro Stunde, Burst 10; ehrliche Clients
-   senden ≤ 4–8 pro Stunde). Das Gateway hat zusätzlich ein globales Limit (Schutz der Ressourcen).
+   senden ≤ 4–8 pro Stunde). Das Gateway hat zusätzlich ein globales Limit (Schutz der Ressourcen) und nimmt mit
+   gesetztem Geheimnis (Abschnitt 8) nur Anfragen des Relays an, so dass niemand das Limit pro IP umgeht oder das
+   globale Limit am Relay vorbei aufbraucht.
 2. **Validierung ganzer Bündel** (ein Fehler ⇒ ganzes Bündel abgelehnt): Version; 1–12 Meldungen; alle aus
    demselben, aktuell offenen Fenster; gültige Kachel, Kanten, Offsets, Klasse; Ein- ≠ Ausfahrt; jeder Schlüssel
    nur einmal; alle Kacheln im Abdeckungsgebiet (Deutschland) und höchstens 400 Kacheln (≈ 75 km) voneinander
@@ -321,7 +330,9 @@ Fenster. Die Wirkung ist auf eine Umfahrungsempfehlung begrenzt.
   Trimmung, keine Kennung über Bündel hinweg; Option: Bündel aufteilen (z. B. 3 × 4 Meldungen zu
   unabhängigen Zeitpunkten).
 - **Isolationsangriff auf die k-Schwelle:** Wer k−1 Meldungen fälscht, erfährt aus einer Veröffentlichung,
-  dass mindestens eine echte Meldung vorlag (Anwesenheit). Die Geschwindigkeit bleibt durch LDP geschützt.
+  dass mindestens eine echte Meldung vorlag (Anwesenheit). Die Geschwindigkeit bleibt durch LDP geschützt, und wie
+  viele echte Meldungen es waren, verrät der gerundete Export nur grob. Ganz verhindern lässt sich der Angriff ohne
+  Identität nicht: Die Schwelle selbst (veröffentlicht oder nicht) bleibt sichtbar.
 - **Relay und Gateway in einer Hand** heben die Unverknüpfbarkeit auf; die Betreiberwahl ist eine
   organisatorische Voraussetzung.
 - **Schlüsselkonsistenz:** Ein böswilliges Gateway könnte über die Schlüsselkonfiguration Clients markieren,

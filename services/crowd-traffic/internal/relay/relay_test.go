@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/ohttp"
+	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/server"
 )
 
 type gateway struct {
@@ -173,5 +174,24 @@ func TestKeysAreCachedAndChecked(t *testing.T) {
 	r.cfg.KeysURL = "::"
 	if c, _ := get(); c != http.StatusBadGateway {
 		t.Fatalf("invalid URL: %d", c)
+	}
+}
+
+func TestSendsTheSecret(t *testing.T) {
+	for _, secret := range []string{"", "shared"} {
+		cfg := DefaultConfig()
+		cfg.Secret = secret
+		_, rs, g := setup(t, cfg)
+		req, _ := http.NewRequest(http.MethodPost, rs.URL+"/relay", strings.NewReader("opaque"))
+		req.Header.Set("Content-Type", ohttp.ContentTypeRequest)
+		req.Header.Set(server.RelaySecretHeader, "from the client")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := g.headers[0].Get(server.RelaySecretHeader); got != secret {
+			t.Errorf("secret %q, want %q", got, secret)
+		}
 	}
 }

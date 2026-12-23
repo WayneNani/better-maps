@@ -241,3 +241,24 @@ func TestSourceBodyError(t *testing.T) {
 		t.Errorf("fetch = %v", err)
 	}
 }
+
+func TestToken(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		w.Write([]byte(`{"version": 1, "generated": "2026-10-26T08:20:00Z", "segments": []}`))
+	}))
+	defer srv.Close()
+	for token, want := range map[string]string{"": "", "secret": "Bearer secret"} {
+		s, err := NewSource(Config{URL: srv.URL, Token: token})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Fetch(context.Background(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("Authorization %q, want %q", got, want)
+		}
+	}
+}
