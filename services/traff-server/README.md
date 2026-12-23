@@ -128,7 +128,7 @@ Die App schickt das Token als `Authorization: Bearer` mit jeder TraFF-Anfrage (`
 
 ## Lokal starten (Entwicklung)
 
-Lokal mit Go 1.24, ohne Zugangskontrolle (nur auf dem eigenen Rechner!):
+Lokal mit Go 1.27 (ältere Go-Versionen ab 1.21 laden es selbst), ohne Zugangskontrolle (nur auf dem eigenen Rechner!):
 
 ```sh
 export TRAFF_INSECURE_NO_AUTH=1

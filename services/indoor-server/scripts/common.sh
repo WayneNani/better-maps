@@ -29,7 +29,7 @@ INDOOR_INPUT_DIR="$INDOOR_CACHE/input"
 INDOOR_DATA_DIR="$INDOOR_CACHE/data"
 # Image of the import step (osmium-tool from Debian). Shared with services/route-server, which builds the same
 # image from an identical osmium.Containerfile; whichever service builds it first, the other reuses it.
-OSMIUM_IMAGE=localhost/bettermaps-osmium:latest
+OSMIUM_IMAGE="${OSMIUM_IMAGE:-localhost/bettermaps-osmium:latest}"
 GATEWAY_IMAGE=localhost/bettermaps-indoor-gateway:latest
 
 log() { printf '[indoor %s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }

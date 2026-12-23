@@ -5,7 +5,7 @@
 # Run:    see compose.yaml and scripts/run.sh
 
 # --- build stage -------------------------------------------------------------------------------
-FROM docker.io/library/golang:1.24 AS build
+FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/db-over
 # --- runtime stage -----------------------------------------------------------------------------
 # distroless/static runs as an unprivileged user (uid 65532), contains no shell and has the CA certificates for
 # the HTTPS requests to DB. The time zone data is compiled into the binary.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/db-overlay /usr/local/bin/db-overlay
 USER 65532:65532
 ENV DBO_LISTEN=:8080

@@ -3,6 +3,6 @@
 # one image (scripts/common.sh: ensure_osmium builds it only if it does not exist).
 #
 # Build: podman build -t bettermaps-osmium -f osmium.Containerfile .
-FROM docker.io/library/debian:bookworm-slim
+FROM docker.io/library/debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends osmium-tool && rm -rf /var/lib/apt/lists/*
 ENTRYPOINT ["osmium"]

@@ -248,13 +248,12 @@ verschwundene Meldungen selbst auf. Format und Endpunkte: `services/crowd-traffi
   Entwicklungsversion davon.
 - **Kryptographie:** HPKE (RFC 9180) mit DHKEM(X25519, HKDF-SHA256); angeboten werden
   HKDF-SHA256 + AES-128-GCM und HKDF-SHA256 + ChaCha20-Poly1305. Binary HTTP (RFC 9292), known-length.
-- **Bibliothek:** HPKE aus `github.com/cloudflare/circl` v1.6.4 (BSD-3-Clause, von Cloudflare aktiv gepflegt;
-  v1.6.4 vom Juni 2026 ist die letzte Version, die mit Go 1.24 baut, v1.6.5 verlangt Go 1.25). Die
+- **Bibliothek:** HPKE aus `github.com/cloudflare/circl` v1.6.5 (BSD-3-Clause, von Cloudflare aktiv gepflegt). Die
   OHTTP-Kapselung (≈ 380 Zeilen inkl. Schlüsselformat) und Binary HTTP (≈ 330 Zeilen) sind eine dünne eigene
   Schicht ohne eigene Kryptographie, geprüft gegen das vollständige Beispiel aus RFC 9458,
   Anhang A (Schlüsselkonfiguration, Entschlüsselung der Anfrage, byte-genaue Antwort). Verworfen:
-  `github.com/chris-wood/ohttp-go` (gepflegt, aber verlangt Go 1.25 und hat keine Releases),
-  `github.com/confidentsecurity/ohttp` (Go 1.25, schwere Abhängigkeiten wie quic-go und OpenTelemetry).
+  `github.com/chris-wood/ohttp-go` (gepflegt, aber ohne Releases),
+  `github.com/confidentsecurity/ohttp` (schwere Abhängigkeiten wie quic-go und OpenTelemetry).
 - **Schlüsselverteilung:** `GET /ohttp-keys` (`application/ohttp-keys`) liefert die Konfiguration der
   laufenden und der nächsten Epoche. Clients holen sie **über das Relay** (alle bekommen dieselbe Antwort, das
   Gateway kann einzelne Clients nicht über eigene Schlüssel markieren) und cachen sie bis zu 24 h.

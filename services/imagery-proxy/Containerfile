@@ -4,7 +4,7 @@
 # Run:    see compose.yaml and scripts/run.sh
 
 # --- build stage -------------------------------------------------------------------------------
-FROM docker.io/library/golang:1.24 AS build
+FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/imagery
 
 # --- runtime stage -----------------------------------------------------------------------------
 # distroless/static runs as an unprivileged user (uid 65532) and contains no shell.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/imagery-gateway /usr/local/bin/imagery-gateway
 USER 65532:65532
 ENV IMAGERY_LISTEN=:8080
