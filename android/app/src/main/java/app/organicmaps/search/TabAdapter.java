@@ -9,6 +9,7 @@ import androidx.viewpager2.adapter.FragmentStateAdapter;
 import androidx.viewpager2.widget.ViewPager2;
 import app.organicmaps.MwmApplication;
 import app.organicmaps.R;
+import app.organicmaps.sdk.search.SearchRecents;
 import app.organicmaps.sdk.util.Config;
 import app.organicmaps.util.Graphics;
 import com.google.android.material.tabs.TabLayout;
@@ -63,6 +64,9 @@ class TabAdapter extends FragmentStateAdapter
   private OnTabSelectedListener mTabSelectedListener;
   private final TabLayout mTabs;
   private final Fragment mFragment;
+  // Tab opened instead of the last one, which is not remembered as the user's choice; -1 if none.
+  private int mSubstitutePosition = -1;
+
   TabAdapter(@NonNull Fragment fragment, ViewPager2 pager, TabLayout tabs)
   {
     super(fragment);
@@ -91,9 +95,12 @@ class TabAdapter extends FragmentStateAdapter
       @Override
       public void onTabSelected(TabLayout.Tab tab)
       {
-        SharedPreferences.Editor editor = MwmApplication.prefs(mContext).edit();
-        editor.putInt(Config.KEY_PREF_LAST_SEARCHED_TAB, tab.getPosition());
-        editor.apply();
+        if (tab.getPosition() != mSubstitutePosition)
+        {
+          SharedPreferences.Editor editor = MwmApplication.prefs(mContext).edit();
+          editor.putInt(Config.KEY_PREF_LAST_SEARCHED_TAB, tab.getPosition());
+          editor.apply();
+        }
         if (tab.getIcon() != null)
           Graphics.tint(mContext, tab.getIcon(), com.google.android.material.R.attr.colorSecondary);
         if (mTabSelectedListener != null)
@@ -112,7 +119,20 @@ class TabAdapter extends FragmentStateAdapter
 
     SharedPreferences preferences = MwmApplication.prefs(mPager.getContext());
     int lastSelectedTabPosition = preferences.getInt(Config.KEY_PREF_LAST_SEARCHED_TAB, 0);
-    mPager.setCurrentItem(lastSelectedTabPosition, false);
+    SearchRecents.refresh();
+    final int position = initialPosition(mTabs_list, lastSelectedTabPosition, SearchRecents.getSize() == 0);
+    if (position != lastSelectedTabPosition)
+      mSubstitutePosition = position;
+    mPager.setCurrentItem(position, false);
+  }
+
+  /** better-maps: the tab to open: the last one, but the categories instead of an empty history. */
+  static int initialPosition(@NonNull List<Tab> tabs, int last, boolean historyEmpty)
+  {
+    final int position = last >= 0 && last < tabs.size() ? last : 0;
+    if (historyEmpty && tabs.get(position) == Tab.HISTORY && tabs.contains(Tab.CATEGORIES))
+      return tabs.indexOf(Tab.CATEGORIES);
+    return position;
   }
 
   void setTabSelectedListener(OnTabSelectedListener listener)
