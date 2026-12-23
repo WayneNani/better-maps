@@ -80,7 +80,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.Listen != DefaultListen || c.PollInterval != 5*time.Minute || !c.AutobahnEnabled || c.AutobahnURL != DefaultAutobahnURL ||
 		c.AutobahnRoads != nil || c.SubscriptionTTL != time.Hour || c.MessageLease != 30*time.Minute ||
-		c.MaxSubscriptions != DefaultMaxSubscriptions || c.MaxFilters != DefaultMaxFilters || c.LogLevel != slog.LevelInfo ||
+		c.MaxSubscriptions != DefaultMaxSubscriptions || c.MaxSubscriptionsPerToken != 5 || c.MaxFilters != DefaultMaxFilters || c.LogLevel != slog.LevelInfo ||
 		c.AutobahnRequestInterval != DefaultAutobahnRequestInterval || c.UserAgent != DefaultUserAgent {
 		t.Errorf("defaults = %+v", c)
 	}
@@ -88,21 +88,22 @@ func TestDefaults(t *testing.T) {
 
 func TestEnvironmentAndFlags(t *testing.T) {
 	e := env(map[string]string{
-		"TRAFF_LISTEN":                    ":9000",
-		"TRAFF_POLL_INTERVAL":             "2m",
-		"TRAFF_AUTOBAHN_ROADS":            "A1, A7 ,,A9",
-		"TRAFF_SUBSCRIPTION_TTL":          "3h",
-		"TRAFF_MAX_SUBSCRIPTIONS":         "5",
-		"TRAFF_AUTOBAHN_ENABLED":          "false",
-		"TRAFF_LOG_LEVEL":                 "debug",
-		"TRAFF_AUTOBAHN_REQUEST_INTERVAL": "1s",
+		"TRAFF_LISTEN":                      ":9000",
+		"TRAFF_POLL_INTERVAL":               "2m",
+		"TRAFF_AUTOBAHN_ROADS":              "A1, A7 ,,A9",
+		"TRAFF_SUBSCRIPTION_TTL":            "3h",
+		"TRAFF_MAX_SUBSCRIPTIONS":           "5",
+		"TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN": "2",
+		"TRAFF_AUTOBAHN_ENABLED":            "false",
+		"TRAFF_LOG_LEVEL":                   "debug",
+		"TRAFF_AUTOBAHN_REQUEST_INTERVAL":   "1s",
 	})
 	c, err := Parse([]string{"-listen", "127.0.0.1:8081", "-max-filters", "3"}, e, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Listen != "127.0.0.1:8081" || c.PollInterval != 2*time.Minute || strings.Join(c.AutobahnRoads, "|") != "A1|A7|A9" ||
-		c.SubscriptionTTL != 3*time.Hour || c.MaxSubscriptions != 5 || c.MaxFilters != 3 || c.AutobahnEnabled ||
+		c.SubscriptionTTL != 3*time.Hour || c.MaxSubscriptions != 5 || c.MaxSubscriptionsPerToken != 2 || c.MaxFilters != 3 || c.AutobahnEnabled ||
 		c.LogLevel != slog.LevelDebug || c.AutobahnRequestInterval != time.Second {
 		t.Errorf("config = %+v", c)
 	}

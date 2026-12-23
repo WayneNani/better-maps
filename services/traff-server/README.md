@@ -187,6 +187,7 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-subscription-ttl` | `TRAFF_SUBSCRIPTION_TTL` | `1h` | Abo verfällt nach dieser Zeit ohne Anfrage |
 | `-message-lease` | `TRAFF_MESSAGE_LEASE` | `30m` | `expiration_time` einer Meldung, wird verlängert, solange die Quelle sie meldet |
 | `-max-subscriptions` | `TRAFF_MAX_SUBSCRIPTIONS` | `10000` | Höchstzahl gleichzeitiger Abos (`SUBSCRIPTION_REJECTED`) |
+| `-max-subscriptions-per-token` | `TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN` | `5` | Höchstzahl Abos je Gerät (`0` = unbegrenzt); ein neues ersetzt das am längsten unbenutzte |
 | `-max-filters` | `TRAFF_MAX_FILTERS` | `128` | Höchstzahl Filter pro Anfrage |
 | `-log-level` | `TRAFF_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `-datex2-feeds` | `TRAFF_DATEX2_FEEDS` | leer = aus | DATEX-II-Feeds als Liste `name=URL` (Komma oder Zeilenumbruch getrennt; Name aus `a-z0-9-_`). URL: `https://`, `http://` oder `file://` |

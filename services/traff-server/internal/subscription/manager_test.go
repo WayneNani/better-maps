@@ -302,3 +302,53 @@ func TestConcurrentUse(t *testing.T) {
 		t.Errorf("Count = %d", m.Count())
 	}
 }
+
+// An app that is killed again and again leaves subscriptions behind; they must not pile up.
+func TestSubscriptionsPerOwner(t *testing.T) {
+	st := store.New(time.Hour, time.Hour)
+	m := NewManager(st, time.Hour, 6)
+	m.SetMaxPerOwner(3)
+	other, _, _ := m.SubscribeFor("tablet", nil, t0)
+	var own []string
+	for i := range 3 {
+		id, _, err := m.SubscribeFor("pixel", nil, t0.Add(time.Duration(i)*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		own = append(own, id)
+	}
+	// The oldest one is in use, so the second one goes.
+	if _, err := m.Poll(own[0], t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	last, _, err := m.SubscribeFor("pixel", nil, t0.Add(11*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := t0.Add(12 * time.Minute)
+	if err := m.Heartbeat(own[1], now); !errors.Is(err, ErrUnknown) {
+		t.Errorf("least recently used subscription: %v", err)
+	}
+	for _, id := range []string{own[0], own[2], last, other} {
+		if err := m.Heartbeat(id, now); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	for range 50 {
+		if _, _, err := m.SubscribeFor("pixel", nil, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m.Count() != 4 {
+		t.Errorf("%d subscriptions", m.Count())
+	}
+	if err := m.Heartbeat(other, now); err != nil {
+		t.Errorf("other device: %v", err)
+	}
+	// Without an owner (no access control) only the global limit applies.
+	m.Subscribe(nil, now)
+	m.Subscribe(nil, now)
+	if _, _, err := m.Subscribe(nil, now); !errors.Is(err, ErrRejected) {
+		t.Errorf("global limit: %v", err)
+	}
+}

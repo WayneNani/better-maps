@@ -25,20 +25,21 @@ import (
 
 // Config holds all settings.
 type Config struct {
-	Listen                  string
-	PollInterval            time.Duration
-	AutobahnEnabled         bool
-	AutobahnURL             string
-	AutobahnRoads           []string
-	AutobahnRequestInterval time.Duration
-	AutobahnParallel        int
-	SourceMaxAge            time.Duration
-	UserAgent               string
-	SubscriptionTTL         time.Duration
-	MessageLease            time.Duration
-	MaxSubscriptions        int
-	MaxFilters              int
-	LogLevel                slog.Level
+	Listen                   string
+	PollInterval             time.Duration
+	AutobahnEnabled          bool
+	AutobahnURL              string
+	AutobahnRoads            []string
+	AutobahnRequestInterval  time.Duration
+	AutobahnParallel         int
+	SourceMaxAge             time.Duration
+	UserAgent                string
+	SubscriptionTTL          time.Duration
+	MessageLease             time.Duration
+	MaxSubscriptions         int
+	MaxSubscriptionsPerToken int
+	MaxFilters               int
+	LogLevel                 slog.Level
 
 	// Access control: a file of token hashes (see internal/auth), or explicitly none.
 	TokensFile     string
@@ -79,22 +80,23 @@ type Datex2Feed struct {
 
 // Defaults.
 const (
-	DefaultListen                  = ":8080"
-	DefaultPollInterval            = 5 * time.Minute
-	DefaultAutobahnURL             = "https://verkehr.autobahn.de/o/autobahn"
-	DefaultAutobahnRequestInterval = 250 * time.Millisecond
-	DefaultAutobahnParallel        = autobahn.DefaultParallel
-	DefaultSourceMaxAge            = source.DefaultMaxAge
-	DefaultUserAgent               = "better-maps-traff-server/0.1 (+https://github.com/WayneNani/better-maps)"
-	DefaultSubscriptionTTL         = time.Hour
-	DefaultMessageLease            = 30 * time.Minute
-	DefaultMaxSubscriptions        = 10000
-	DefaultMaxFilters              = 128
-	DefaultDatex2Horizon           = 7 * 24 * time.Hour
-	DefaultDatex2Timeout           = time.Minute
-	DefaultDedupDistance           = 500
-	DefaultDedupSpatialDistance    = 250
-	DefaultReloadTokens            = 30 * time.Second
+	DefaultListen                   = ":8080"
+	DefaultPollInterval             = 5 * time.Minute
+	DefaultAutobahnURL              = "https://verkehr.autobahn.de/o/autobahn"
+	DefaultAutobahnRequestInterval  = 250 * time.Millisecond
+	DefaultAutobahnParallel         = autobahn.DefaultParallel
+	DefaultSourceMaxAge             = source.DefaultMaxAge
+	DefaultUserAgent                = "better-maps-traff-server/0.1 (+https://github.com/WayneNani/better-maps)"
+	DefaultSubscriptionTTL          = time.Hour
+	DefaultMessageLease             = 30 * time.Minute
+	DefaultMaxSubscriptions         = 10000
+	DefaultMaxSubscriptionsPerToken = 5
+	DefaultMaxFilters               = 128
+	DefaultDatex2Horizon            = 7 * 24 * time.Hour
+	DefaultDatex2Timeout            = time.Minute
+	DefaultDedupDistance            = 500
+	DefaultDedupSpatialDistance     = 250
+	DefaultReloadTokens             = 30 * time.Second
 	// The app polls every 5 minutes and changes its subscription when the set of maps around the
 	// view, the position or the route changes; a few requests per minute at most.
 	DefaultRatePerMinute = 60
@@ -177,6 +179,7 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.DurationVar(&c.SubscriptionTTL, "subscription-ttl", durEnv("TRAFF_SUBSCRIPTION_TTL", DefaultSubscriptionTTL), "subscriptions expire after this time without requests (env TRAFF_SUBSCRIPTION_TTL)")
 	fs.DurationVar(&c.MessageLease, "message-lease", durEnv("TRAFF_MESSAGE_LEASE", DefaultMessageLease), "expiration_time granted to messages, renewed while the source reports them (env TRAFF_MESSAGE_LEASE)")
 	fs.IntVar(&c.MaxSubscriptions, "max-subscriptions", intEnv("TRAFF_MAX_SUBSCRIPTIONS", DefaultMaxSubscriptions), "maximum number of concurrent subscriptions (env TRAFF_MAX_SUBSCRIPTIONS)")
+	fs.IntVar(&c.MaxSubscriptionsPerToken, "max-subscriptions-per-token", intEnv("TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN", DefaultMaxSubscriptionsPerToken), "maximum number of subscriptions per device token, a new one replaces the one idle for the longest time, 0 = unlimited (env TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN)")
 	fs.IntVar(&c.MaxFilters, "max-filters", intEnv("TRAFF_MAX_FILTERS", DefaultMaxFilters), "maximum number of filter items per request (env TRAFF_MAX_FILTERS)")
 	fs.StringVar(&c.TokensFile, "tokens-file", envString(env, "TRAFF_TOKENS_FILE", ""), "file with the token hashes of the devices (env TRAFF_TOKENS_FILE)")
 	fs.DurationVar(&c.ReloadTokens, "reload-tokens", durEnv("TRAFF_RELOAD_TOKENS", DefaultReloadTokens), "check the token file for changes this often, 0 = only on SIGHUP (env TRAFF_RELOAD_TOKENS)")
@@ -228,7 +231,7 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	if c.AutobahnParallel < 1 || c.AutobahnParallel > 8 {
 		errs = append(errs, errors.New("autobahn parallel must be 1..8"))
 	}
-	if c.AutobahnRequestInterval < 0 || c.MaxSubscriptions < 0 || c.MaxFilters < 0 || c.Datex2Interval < 0 ||
+	if c.AutobahnRequestInterval < 0 || c.MaxSubscriptions < 0 || c.MaxSubscriptionsPerToken < 0 || c.MaxFilters < 0 || c.Datex2Interval < 0 ||
 		c.Datex2Horizon < 0 || c.Datex2Timeout <= 0 || c.DedupDistance <= 0 || c.DedupSpatialDistance < 0 ||
 		c.CrowdTimeout <= 0 || c.CrowdMergeDistance < 0 || c.CrowdMaxLength < 0 {
 		errs = append(errs, errors.New("negative limits are not allowed"))

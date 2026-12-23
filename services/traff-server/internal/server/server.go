@@ -262,7 +262,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(body)
+	out, err := json.Marshal(body)
+	if err != nil {
+		s.Log.Error("cannot encode status", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeBody(w, r, http.StatusOK, append(out, '\n'))
 }
 
 const infoText = `TraFF server (TraFF 0.8, HTTP transport).
@@ -294,7 +300,11 @@ func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
 		}
 		resp = &traff.Response{Status: traff.StatusInvalid}
 	} else {
-		resp = s.Dispatch(req)
+		device := ""
+		if s.Tokens != nil {
+			device = reqInfo(r).device
+		}
+		resp = s.Dispatch(device, req)
 	}
 	out, err := resp.Marshal()
 	if err != nil {
@@ -309,7 +319,7 @@ func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
 	s.Log.Debug("traff request", "operation", op, "status", resp.Status, "messages", feedLen(resp.Feed))
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(out)
+	writeBody(w, r, http.StatusOK, out)
 }
 
 func feedLen(f *traff.Feed) int {
@@ -341,8 +351,8 @@ func (s *Server) coverageStatus(fl traff.FilterList) string {
 	return traff.StatusOK
 }
 
-// Dispatch executes a parsed request and returns the response.
-func (s *Server) Dispatch(req *traff.Request) *traff.Response {
+// Dispatch executes a parsed request of a device (label of its token) and returns the response.
+func (s *Server) Dispatch(device string, req *traff.Request) *traff.Response {
 	now := s.now()
 	switch req.Operation {
 	case traff.OpGetCapabilities:
@@ -356,7 +366,7 @@ func (s *Server) Dispatch(req *traff.Request) *traff.Response {
 		if status == "" {
 			return &traff.Response{Status: traff.StatusNotCovered}
 		}
-		id, msgs, err := s.Subs.Subscribe(req.Filters, now)
+		id, msgs, err := s.Subs.SubscribeFor(device, req.Filters, now)
 		switch {
 		case errors.Is(err, subscription.ErrRejected):
 			return &traff.Response{Status: traff.StatusSubscriptionRejected}

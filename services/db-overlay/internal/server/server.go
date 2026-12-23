@@ -263,7 +263,7 @@ func (s *Server) handleDepartures(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 30, map[string]any{"station": st, "departures": deps, "source": Source})
+	writeJSON(w, r, 30, map[string]any{"station": st, "departures": deps, "source": Source})
 }
 
 func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +274,7 @@ func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		writeJSON(w, 30, map[string]any{"trip": trip, "stationStop": -1, "source": Source})
+		writeJSON(w, r, 30, map[string]any{"trip": trip, "stationStop": -1, "source": Source})
 		return
 	}
 	sq, err := stationQuery(r)
@@ -317,7 +317,7 @@ func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 30, map[string]any{"trip": res.Trip, "stationStop": res.StationStop, "source": Source})
+	writeJSON(w, r, 30, map[string]any{"trip": res.Trip, "stationStop": res.StationStop, "source": Source})
 }
 
 func (s *Server) handleStation(w http.ResponseWriter, r *http.Request) {
@@ -331,7 +331,7 @@ func (s *Server) handleStation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 86400, map[string]any{"station": st, "source": Source})
+	writeJSON(w, r, 86400, map[string]any{"station": st, "source": Source})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -339,7 +339,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	for name, st := range s.svc.CacheStats() {
 		caches[name] = map[string]uint64{"entries": st[0], "hits": st[1], "misses": st[2]}
 	}
-	writeJSON(w, 0, map[string]any{"upstream": s.svc.Guard().Status(), "caches": caches})
+	writeJSON(w, r, 0, map[string]any{"upstream": s.svc.Guard().Status(), "caches": caches})
 }
 
 // fail maps service errors to HTTP answers.
@@ -390,13 +390,20 @@ func sanitize(err error) string {
 	return msg
 }
 
-func writeJSON(w http.ResponseWriter, maxAge int, v any) {
+func writeJSON(w http.ResponseWriter, r *http.Request, maxAge int, v any) {
 	if maxAge > 0 {
 		w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(maxAge))
 	} else {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	writeJSONStatus(w, http.StatusOK, v)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	body, err := json.Marshal(v)
+	if err != nil { // cannot happen with the types used here
+		writeError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	writeBody(w, r, http.StatusOK, append(body, '\n'))
 }
 
 func writeJSONStatus(w http.ResponseWriter, status int, v any) {

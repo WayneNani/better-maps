@@ -97,6 +97,7 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 	// sees them.
 	st := store.New(cfg.MessageLease, cfg.SubscriptionTTL)
 	subs := subscription.NewManager(st, cfg.SubscriptionTTL, cfg.MaxSubscriptions)
+	subs.SetMaxPerOwner(cfg.MaxSubscriptionsPerToken)
 
 	var sources []source.Source
 	if cfg.AutobahnEnabled {
