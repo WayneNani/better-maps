@@ -254,4 +254,18 @@ public class DbOverlayClientTest
       assertFalse(String.valueOf(expected.getMessage()).contains(TOKEN));
     }
   }
+
+  /** A server that never stops sending must not fill the memory. Chunked: the size is not announced. */
+  @Test
+  public void hugeResponseIsRejected() throws Exception
+  {
+    final byte[] blanks = new byte[1 << 20];
+    java.util.Arrays.fill(blanks, (byte) ' ');
+    final okio.Buffer body = new okio.Buffer().writeUtf8(DEPARTURES_SIEGBURG);
+    for (int i = 0; i < 5; ++i)
+      body.write(blanks);
+    mServer.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setChunkedBody(body, 1 << 16));
+    assertEquals(DbOverlayException.Kind.FAILED,
+                 awaitError(mClient.departures(SIEGBURG, Instant.now(), 60).result()).getKind());
+  }
 }

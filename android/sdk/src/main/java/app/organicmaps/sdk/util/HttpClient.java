@@ -56,6 +56,12 @@ public final class HttpClient
 
   // TODO(AlexZ): tune for larger files
   private final static int STREAM_BUFFER_SIZE = 1024 * 64;
+  /**
+   * better-maps: largest body returned in memory (Params.data), after decompression. Far more than any answer that the
+   * core reads this way (traffic feeds, routes, tiles, metadata). Bodies written to a file (Params.outputFilePath) are
+   * not limited; maps are downloaded by ChunkTask, not by this class.
+   */
+  private final static long MAX_IN_MEMORY_BYTES = 64L << 20;
 
   public static Params run(@NonNull final Params p) throws IOException, NullPointerException
   {
@@ -170,7 +176,8 @@ public final class HttpClient
       try
       {
         OutputStream ostream;
-        if (!TextUtils.isEmpty(p.outputFilePath))
+        final boolean toFile = !TextUtils.isEmpty(p.outputFilePath);
+        if (toFile)
           ostream = new BufferedOutputStream(new FileOutputStream(p.outputFilePath), STREAM_BUFFER_SIZE);
         else
           ostream = new ByteArrayOutputStream(STREAM_BUFFER_SIZE);
@@ -179,16 +186,17 @@ public final class HttpClient
         final byte[] buffer = new byte[STREAM_BUFFER_SIZE];
         // gzip encoding is transparently enabled and we can't use Content-Length for
         // body reading if server has gzipped it.
-        int bytesRead;
-        while ((bytesRead = istream.read(buffer, 0, STREAM_BUFFER_SIZE)) > 0)
-        {
-          // Read everything if Content-Length is not known in advance.
-          ostream.write(buffer, 0, bytesRead);
-        }
+        // Read everything if Content-Length is not known in advance.
+        ResponseSizeLimit.copy(istream, ostream, buffer, toFile ? Long.MAX_VALUE : MAX_IN_MEMORY_BYTES);
         istream.close(); // IOException
         ostream.close(); // IOException
         if (ostream instanceof ByteArrayOutputStream)
           p.data = ((ByteArrayOutputStream) ostream).toByteArray();
+      }
+      catch (ResponseSizeLimit.TooLargeException ex)
+      {
+        // A failed request, not a response without a body.
+        throw ex;
       }
       catch (IOException ex)
       {

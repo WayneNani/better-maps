@@ -17,7 +17,7 @@
   <string name="transit_pref_category_expert">Expert</string>
   <string name="transit_pref_server">Server</string>
   <string name="transit_pref_server_dialog">Address of a MOTIS server (API v6). Leave empty for Transitous.</string>
-  <string name="transit_pref_server_invalid">Invalid address. It must start with https:// or http://.</string>
+  <string name="transit_pref_server_invalid">Invalid address. It must start with https:// (http:// only in the local network).</string>
   <string name="transit_pref_transfer_time">Transfer time</string>
   <string name="transit_pref_transfer_normal">Normal</string>
   <string name="transit_pref_transfer_more">More buffer (+5 min)</string>

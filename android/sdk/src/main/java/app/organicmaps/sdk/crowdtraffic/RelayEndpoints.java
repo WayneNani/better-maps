@@ -2,8 +2,8 @@ package app.organicmaps.sdk.crowdtraffic;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import app.organicmaps.sdk.util.ServerUrls;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.Locale;
 
 /**
@@ -28,30 +28,18 @@ public final class RelayEndpoints
     this.keysUrl = keysUrl;
   }
 
-  /** Returns the endpoints for a configured URL, or null if it is empty or not an http(s) URL with a host. */
+  /**
+   * Returns the endpoints for a configured URL, or null if it is empty or not usable: https, plain http only to local
+   * addresses. The key configuration comes from the relay's address; whoever could change it on the way could read the
+   * reports.
+   */
   @Nullable
   public static RelayEndpoints parse(@Nullable String configured)
   {
-    if (configured == null)
+    if (!ServerUrls.isValid(configured))
       return null;
-    final String s = configured.trim();
-    if (s.isEmpty())
-      return null;
-    final URI uri;
-    try
-    {
-      uri = new URI(s);
-    }
-    catch (URISyntaxException e)
-    {
-      return null;
-    }
-    final String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-    if (!scheme.equals("http") && !scheme.equals("https"))
-      return null;
-    if (uri.getHost() == null || uri.getRawQuery() != null || uri.getRawFragment() != null
-        || uri.getRawUserInfo() != null)
-      return null;
+    final URI uri = URI.create(configured.trim());
+    final String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
     final String path = uri.getRawPath() == null ? "" : uri.getRawPath();
     final String origin = scheme + "://" + uri.getRawAuthority();
     if (path.isEmpty() || path.equals("/"))

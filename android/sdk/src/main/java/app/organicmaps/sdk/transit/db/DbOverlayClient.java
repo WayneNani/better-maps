@@ -3,6 +3,7 @@ package app.organicmaps.sdk.transit.db;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
+import app.organicmaps.sdk.util.ResponseSizeLimit;
 import app.organicmaps.sdk.util.concurrency.AsyncResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -70,6 +71,7 @@ public final class DbOverlayClient implements DbOverlayApi
                 .readTimeout(15, TimeUnit.SECONDS)
                 .callTimeout(20, TimeUnit.SECONDS)
                 .followRedirects(false)
+                .addInterceptor(new ResponseSizeLimit(MAX_BODY))
                 .build();
   }
 
@@ -158,8 +160,8 @@ public final class DbOverlayClient implements DbOverlayApi
                                                "HTTP " + code, null));
             return;
           }
-          if (body == null || body.contentLength() > MAX_BODY)
-            throw new IOException("Missing or too large body");
+          if (body == null)
+            throw new IOException("Missing body");
           final JsonElement json = JsonParser.parseString(body.string());
           if (!json.isJsonObject())
             throw new IOException("Not a JSON object");

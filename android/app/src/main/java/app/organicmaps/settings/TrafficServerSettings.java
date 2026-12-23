@@ -4,11 +4,9 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.util.Config;
+import app.organicmaps.sdk.util.ServerUrls;
 import app.organicmaps.sdk.util.log.Logger;
 import app.organicmaps.transit.KeyValueStore;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.util.Locale;
 
 /**
  * Access token for the TraFF server (better-maps, services/traff-server), entered by the user under Settings → Traffic
@@ -76,21 +74,7 @@ public final class TrafficServerSettings
   @Nullable
   public static String origin(@Nullable String url)
   {
-    if (RoutingServerSettings.checkUrl(url) != null)
-      return null;
-    try
-    {
-      final URI uri = new URI(url.trim());
-      final String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
-      int port = uri.getPort();
-      if (port == -1)
-        port = scheme.equals("https") ? 443 : 80;
-      return scheme + "://" + uri.getHost().toLowerCase(Locale.ROOT) + ":" + port;
-    }
-    catch (URISyntaxException | RuntimeException e)
-    {
-      return null;
-    }
+    return ServerUrls.origin(url);
   }
 
   /** Whether |url| belongs to the built-in default or another public service, which never get a token. */

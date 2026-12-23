@@ -2,6 +2,7 @@ package app.organicmaps.sdk.crowdtraffic;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import app.organicmaps.sdk.util.ServerUrls;
 
 /**
  * Settings of the anonymous congestion reports: the opt-in (off by default) and the relay URL (expert
@@ -59,13 +60,16 @@ public final class CrowdTrafficSettings
     notifyListener();
   }
 
+  /** The relay; a plain http address of a public host, stored by an earlier version, is used over https. */
   @NonNull
   public String getRelayUrl()
   {
-    return mStore.getString(KEY_RELAY_URL, "");
+    final String stored = mStore.getString(KEY_RELAY_URL, "");
+    final String usable = ServerUrls.migrateStored(stored);
+    return usable == null ? stored : usable;
   }
 
-  /** Whether a value may be stored as relay URL: empty (disables the reports) or a valid http(s) URL. */
+  /** Whether a value may be stored as relay URL: empty (disables the reports) or a usable URL. */
   public static boolean isAcceptableRelayUrl(@Nullable String url)
   {
     return url == null || url.trim().isEmpty() || RelayEndpoints.parse(url) != null;

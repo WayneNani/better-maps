@@ -340,4 +340,18 @@ public class PhotonSearchProviderTest
       fail("expected OnlineSearchException, got " + error.get());
     return (OnlineSearchException) error.get();
   }
+
+  /** A server that never stops sending must not fill the memory. Chunked: the size is not announced. */
+  @Test
+  public void hugeResponseIsRejected() throws Exception
+  {
+    final byte[] blanks = new byte[1 << 20];
+    java.util.Arrays.fill(blanks, (byte) ' ');
+    final okio.Buffer body = new okio.Buffer().writeUtf8(PhotonFixtures.read("search_empty.json"));
+    for (int i = 0; i < 5; ++i)
+      body.write(blanks);
+    mServer.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setChunkedBody(body, 1 << 16));
+    assertEquals(OnlineSearchException.Kind.INVALID_RESPONSE,
+                 awaitFailure(mProvider.search(OnlineSearchRequest.builder("Marienplatz").build())).getKind());
+  }
 }

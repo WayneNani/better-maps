@@ -32,5 +32,5 @@
   <string name="online_search_pref_category_expert">Expert</string>
   <string name="online_search_pref_server">Server</string>
   <string name="online_search_pref_server_dialog">Address of a Photon server, e.g. an own server. Leave empty for photon.komoot.io.</string>
-  <string name="online_search_pref_server_invalid">Invalid address. It must start with https:// or http://.</string>
+  <string name="online_search_pref_server_invalid">Invalid address. It must start with https:// (http:// only in the local network).</string>
 </resources>

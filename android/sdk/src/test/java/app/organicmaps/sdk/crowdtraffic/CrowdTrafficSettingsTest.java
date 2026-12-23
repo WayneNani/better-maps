@@ -117,4 +117,16 @@ public class CrowdTrafficSettingsTest
     mSettings.setEnabled(true);
     assertEquals(n, mStates.size());
   }
+
+  @Test
+  public void storedPlainHttpRelayGoesOverHttps()
+  {
+    assertFalse(CrowdTrafficSettings.isAcceptableRelayUrl("http://relay.example/crowd/"));
+    // Stored by an earlier version: same relay, but encrypted.
+    mStore.values.put(CrowdTrafficSettings.KEY_RELAY_URL, "http://relay.example/crowd/");
+    mSettings.setEnabled(true);
+    assertEquals("https://relay.example/crowd/", mSettings.getRelayUrl());
+    assertTrue(mSettings.isActive());
+    assertEquals("https://relay.example/crowd/relay", mSettings.getEndpoints().relayUrl);
+  }
 }

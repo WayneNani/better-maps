@@ -14,6 +14,7 @@ import app.organicmaps.sdk.motis.model.LocationType;
 import app.organicmaps.sdk.motis.model.Mode;
 import app.organicmaps.sdk.motis.model.PedestrianProfile;
 import app.organicmaps.sdk.motis.model.RealtimeMode;
+import app.organicmaps.sdk.util.ResponseSizeLimit;
 import app.organicmaps.sdk.util.concurrency.AsyncResult;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -43,6 +44,9 @@ import okhttp3.OkHttpClient;
  */
 public class OnlineTransitService implements TransitService
 {
+  /** Largest response; long plans with all stops and shapes have up to a few MB. */
+  private static final long MAX_RESPONSE_BYTES = 32L << 20;
+
   @NonNull
   private final TransitServiceConfig mConfig;
   @NonNull
@@ -72,6 +76,7 @@ public class OnlineTransitService implements TransitService
         httpClientBuilder.connectTimeout(config.getConnectTimeoutMs(), TimeUnit.MILLISECONDS)
             .readTimeout(config.getReadTimeoutMs(), TimeUnit.MILLISECONDS)
             .callTimeout(config.getCallTimeoutMs(), TimeUnit.MILLISECONDS)
+            .addInterceptor(new ResponseSizeLimit(MAX_RESPONSE_BYTES))
             .build();
     final ApiClient client = new ApiClient(httpClient);
     client.setBasePath(config.getBaseUrl());
@@ -276,10 +281,12 @@ public class OnlineTransitService implements TransitService
 
   /**
    * @return true if an I/O error (connection, timeout, TLS, truncated transfer) is in the cause chain. Malformed
-   *         or prematurely ending JSON from a complete response is not a network failure.
+   *         or prematurely ending JSON from a complete response and a too large response are not network failures.
    */
   static boolean isNetworkFailure(@Nullable Throwable error)
   {
+    if (ResponseSizeLimit.isTooLarge(error))
+      return false;
     for (int depth = 0; error != null && depth < 10; ++depth, error = error.getCause())
     {
       if (error instanceof MalformedJsonException || error instanceof EOFException)
