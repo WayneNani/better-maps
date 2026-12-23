@@ -76,10 +76,15 @@ public class ToggleMapLayerFragment extends Fragment
     // better-maps: the aerial imagery layer needs a server first.
     if (mode == Mode.AERIAL && !mode.isEnabled(context) && !AerialImagerySettings.get(context).isConfigured())
     {
-      Utils.showSnackbar(context, v.getRootView(), R.string.aerial_imagery_needs_server);
+      Utils.showSnackbarWithAction(v.getRootView(), R.string.aerial_imagery_needs_server, R.string.layer_set_up,
+                                   () -> AerialLayerSettingsActivity.start(context), getView());
       return;
     }
     mode.setEnabled(context, !mode.isEnabled(context));
+    // better-maps: without a source the traffic layer stays empty.
+    if (mode == Mode.TRAFFIC && mode.isEnabled(context) && !TrafficSources.isConfigured())
+      Utils.showSnackbarWithAction(v.getRootView(), R.string.traffic_layer_needs_source, R.string.layer_set_up,
+                                   () -> TrafficLayerSettingsActivity.start(context), getView());
     // TODO: dirty hack :(
     if (mode == Mode.OUTDOORS)
       ThemeSwitcher.INSTANCE.restart(true);

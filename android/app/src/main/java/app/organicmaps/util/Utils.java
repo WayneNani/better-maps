@@ -109,6 +109,18 @@ public class Utils
     snackbar.show();
   }
 
+  /** Like {@link #showSnackbar} with a button, e.g. to the settings that solve the problem; shown a bit longer. */
+  public static void showSnackbarWithAction(@NonNull View view, @StringRes int message, @StringRes int actionText,
+                                            @NonNull Runnable action, @Nullable View viewAbove)
+  {
+    final Snackbar snackbar = Snackbar.make(view, message, 8000);
+    setSnackbarMaxLines(snackbar, 4);
+    snackbar.setAction(actionText, v -> action.run());
+    if (viewAbove != null)
+      snackbar.setAnchorView(viewAbove);
+    snackbar.show();
+  }
+
   public static void showSnackbarAbove(@NonNull View view, @NonNull View viewAbove, @NonNull String message)
   {
     Snackbar snackbar = Snackbar.make(view, message, Snackbar.LENGTH_LONG);

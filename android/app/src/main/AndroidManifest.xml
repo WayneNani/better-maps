@@ -498,6 +498,15 @@
       android:name="app.organicmaps.settings.TransitSettingsActivity"
       android:label="@string/transit_settings_title"
       android:parentActivityName="app.organicmaps.MwmActivity"/>
+    <!-- better-maps: settings of a map layer without a source, opened from the hint of the map layers menu. -->
+    <activity
+      android:name="app.organicmaps.maplayer.TrafficLayerSettingsActivity"
+      android:label="@string/prefs_group_traffic"
+      android:parentActivityName="app.organicmaps.MwmActivity"/>
+    <activity
+      android:name="app.organicmaps.maplayer.AerialLayerSettingsActivity"
+      android:label="@string/aerial_imagery_server_title"
+      android:parentActivityName="app.organicmaps.MwmActivity"/>
     <!-- better-maps: "My vehicle" opened from the charging planner button of the route planner. -->
     <activity
       android:name="app.organicmaps.ev.EvVehicleActivity"
