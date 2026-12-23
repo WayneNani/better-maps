@@ -80,6 +80,7 @@ func New(cfg Config, tokens *auth.Store, svc *overlay.Service, logger *slog.Logg
 func (s *Server) Prune() {
 	s.perTok.Prune()
 	s.unauth.Prune()
+	s.svc.Guard().Prune()
 }
 
 // Handler returns the HTTP handler.
@@ -206,7 +207,7 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 			writeRetry(w, http.StatusTooManyRequests, "rate_limited", wait)
 			return
 		}
-		h(w, r)
+		h(w, r.WithContext(guard.WithClient(r.Context(), label)))
 	}
 }
 

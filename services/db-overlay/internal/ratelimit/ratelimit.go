@@ -34,7 +34,10 @@ func New(rate float64, burst int, now func() time.Time) *Limiter {
 
 // Allow takes one token of key's bucket. If none is left it returns false and the time until the
 // next token.
-func (l *Limiter) Allow(key string) (bool, time.Duration) {
+func (l *Limiter) Allow(key string) (bool, time.Duration) { return l.AllowAbove(key, 0) }
+
+// AllowAbove is Allow for callers that must leave reserve tokens in the bucket for others.
+func (l *Limiter) AllowAbove(key string, reserve float64) (bool, time.Duration) {
 	if l.rate <= 0 || l.burst <= 0 {
 		return true, 0
 	}
@@ -49,11 +52,11 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 		b.tokens = math.Min(l.burst, b.tokens+elapsed*l.rate)
 		b.last = now
 	}
-	if b.tokens >= 1 {
+	if b.tokens >= 1+reserve {
 		b.tokens--
 		return true, 0
 	}
-	wait := time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
+	wait := time.Duration((1 + reserve - b.tokens) / l.rate * float64(time.Second))
 	return false, wait
 }
 

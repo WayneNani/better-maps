@@ -111,6 +111,10 @@ Antworten (gekürzt):
 - **Pausen**: Sperre (`OPS_BLOCKED`) → 1 h, verdoppelt bis 12 h; `429` → `Retry-After`, mindestens 1 min, bis
   15 min; 3 Fehler in Folge (5xx, Zeitüberschreitung, Netz) → 30 s bis 10 min. Ein Erfolg setzt zurück. Während
   einer Pause geht keine Anfrage an die DB.
+  Eine Pause verdoppelt sich nur, wenn die DB nach ihrem Ende wieder ablehnt; Antworten auf Anfragen, die beim Beginn
+  der Pause schon unterwegs waren, verdoppeln und verkürzen sie nicht (ein längeres `Retry-After` gilt trotzdem).
+- **Faire Verteilung**: Fragen mehrere Geräte innerhalb von 2 Minuten, bleibt ein Drittel des globalen Limits für die
+  anderen frei, wenn ein Gerät (Token) seinen Anteil aufgebraucht hat. Ein Gerät allein bekommt das volle Limit.
 - **Caches** im Speicher: Abfahrtstafeln je Station und 5-Minuten-Slot 45 s, Zugläufe 45 s, Stationen 7 Tage
   (unbekannte 1 h). Gleichzeitige gleiche Anfragen mehrerer Geräte werden zu **einer** DB-Anfrage zusammengefasst.
   Eine abgebrochene App-Anfrage bricht die DB-Anfrage nicht ab (andere warten evtl. darauf).
