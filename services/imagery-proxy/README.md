@@ -69,6 +69,13 @@ CC BY 4.0; laut EOX ist kommerzielle Nutzung bei „vernünftigem“ Verkehr erl
   gleichzeitige Anfragen derselben Kachel werden zusammengelegt. **Kein Seeding**: Es wird nur geholt, was ein
   Gerät ansieht. User-Agent: `better-maps-imagery-proxy/0.1 (self-hosted tile proxy of an open-source map app; low
   volume, cached)` – ohne persönliche Daten.
+- **Ausfälle**: Kacheln, die ganz (mit 60 m Rand) in den Landespolygonen liegen, holt das Gateway aus der
+  MapProxy-Ebene `aerial_dop` ohne Sentinel-2; EOX wird nur noch gefragt, wo man es sieht (unter Zoom 12, im Ausland,
+  an der Außengrenze). Ein Fehler bei EOX betrifft damit keine Kachel mitten in einem Land. Je Quelle rechnen
+  höchstens 6 Kacheln zugleich, damit ein hängender Landesserver nicht alle 12 Plätze belegt. Antwortet eine Quelle 4-mal
+  nacheinander nicht (je höchstens 10 s in MapProxy, 14 s im Gateway) oder mit Fehler, wird sie 1 min nicht mehr gefragt (sofort `502`
+  mit `Retry-After`), danach testet eine einzelne Anfrage. Fehlerhafte Kacheln werden nie gespeichert. Wartende
+  Kacheln, auf die kein Gerät mehr wartet, werden verworfen; schon laufende werden fertig geholt und gespeichert.
 - **Cache**: Das Gateway speichert jede gelieferte Kachel unter `~/.cache/bettermaps-imagery/tiles/{z}/{x}/{y}.jpg`,
   höchstens `IMAGERY_CACHE_MAX_MB` (Standard 1024 MB; bei Überschreitung werden die am längsten nicht benutzten
   Kacheln gelöscht, bis 90 % erreicht sind) und höchstens `IMAGERY_CACHE_MAX_AGE` alt (Standard 30 Tage).
@@ -135,12 +142,14 @@ Skripte (`scripts/common.sh`, alles über Umgebungsvariablen):
 | `IMAGERY_CACHE_MAX_MB` / `IMAGERY_CACHE_MAX_AGE` | `1024` / `720h` | Größen- und Altersgrenze des Caches |
 | `IMAGERY_RATE_PER_MINUTE` / `IMAGERY_RATE_BURST` | `600` / `300` | Ratenlimit pro Token |
 | `IMAGERY_MAX_CONCURRENT` | `12` | Gleichzeitige Kachelberechnungen |
+| `IMAGERY_MAX_PER_SOURCE` | `6` | Davon höchstens so viele, die dieselbe Quelle brauchen |
 | `IMAGERY_MAX_ZOOM` | `19` | Höchste ausgelieferte Zoomstufe |
 | `MAPPROXY_VERSION` / `MAPPROXY_MEMORY` | `8.1.1` / `768m` | MapProxy-Image und Speicherlimit |
 
-Gateway (Flag oder Umgebungsvariable): `-listen`, `-upstream-url`, `-upstream-layer` (`aerial`), `-upstream-grid`
-(`webmercator`), `-upstream-timeout` (`30s`), `-tokens-file`, `-sources-file`, `-cache-dir`, `-cache-max-mb`,
-`-cache-max-age`, `-reload-tokens`, `-max-zoom`, `-rate-per-minute`, `-rate-burst`, `-max-concurrent`,
+Gateway (Flag oder Umgebungsvariable): `-listen`, `-upstream-url`, `-upstream-layer` (`aerial`),
+`-upstream-covered-layer` (`aerial_dop`, leer = immer `aerial`), `-upstream-grid` (`webmercator`),
+`-upstream-timeout` (`14s`), `-tokens-file`, `-sources-file`, `-cache-dir`, `-cache-max-mb`,
+`-cache-max-age`, `-reload-tokens`, `-max-zoom`, `-rate-per-minute`, `-rate-burst`, `-max-concurrent`, `-max-per-source`,
 `-log-level` (jeweils `IMAGERY_…`). `imagery-gateway token <label>` erzeugt ein Token und die Zeile für die
 Token-Datei.
 

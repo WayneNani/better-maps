@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,14 +31,17 @@ var jpeg = []byte("\xff\xd8\xff\xe0fake-jpeg")
 type fakeTiles struct {
 	mu     sync.Mutex
 	calls  []tilecache.Key
+	layers []string
+	fail   func(layer string, z, x, y int) error
 	data   []byte
 	err    error
 	block  chan struct{}
 	inside chan struct{}
 }
 
-func (f *fakeTiles) Tile(ctx context.Context, z, x, y int) ([]byte, error) {
+func (f *fakeTiles) Tile(ctx context.Context, layer string, z, x, y int) ([]byte, error) {
 	f.mu.Lock()
+	f.layers = append(f.layers, layer)
 	f.calls = append(f.calls, tilecache.Key{Z: z, X: x, Y: y})
 	f.mu.Unlock()
 	if f.inside != nil {
@@ -47,7 +51,12 @@ func (f *fakeTiles) Tile(ctx context.Context, z, x, y int) ([]byte, error) {
 		select {
 		case <-f.block:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, fmt.Errorf("upstream: %w: %w", upstream.ErrSource, ctx.Err())
+		}
+	}
+	if f.fail != nil {
+		if err := f.fail(layer, z, x, y); err != nil {
+			return nil, err
 		}
 	}
 	return f.data, f.err
@@ -382,13 +391,18 @@ func TestConcurrentRequestsShareOneRendering(t *testing.T) {
 	}
 }
 
+// Tiles of zoom 14 inside NRW (needs only the source nw) and in France (only Sentinel-2).
+func nwTile(i int) string    { return fmt.Sprintf("/v1/tiles/14/%d/5480.jpg", 8500+i) }
+func worldTile(i int) string { return fmt.Sprintf("/v1/tiles/14/%d/5640.jpg", 8290+i) }
+
 // A phone screen asks for 20-40 new tiles at once: with the defaults, 12 different tiles render at the same time
 // (4 per state server in MapProxy), the 13th waits for a free slot instead of failing.
 func TestDefaultConcurrentRenderings(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.MaxConcurrent != 12 {
-		t.Fatalf("MaxConcurrent %d", cfg.MaxConcurrent)
+	if cfg.MaxConcurrent != 12 || cfg.MaxPerSource != 6 {
+		t.Fatalf("MaxConcurrent %d, MaxPerSource %d", cfg.MaxConcurrent, cfg.MaxPerSource)
 	}
+	cfg.MaxPerSource = 12
 	e := newEnv(t, cfg)
 	e.tiles.block = make(chan struct{})
 	e.tiles.inside = make(chan struct{}, 20)
@@ -514,5 +528,124 @@ func TestSuccessfulTilesOnlyAtDebug(t *testing.T) {
 	e.get("/v1/tiles/1/0/0.jpg", tokenPixel)
 	if e.logs.Len() != 0 {
 		t.Fatalf("logged at info: %s", e.logs)
+	}
+}
+
+// Tiles that the state orthophotos cover completely do not need Sentinel-2: an outage of EOX must not matter there.
+func TestBackgroundOnlyWhereNeeded(t *testing.T) {
+	e := newEnv(t, DefaultConfig())
+	e.tiles.fail = func(layer string, z, x, y int) error {
+		if layer == "aerial" {
+			return fmt.Errorf("%w: EOX is down", upstream.ErrSource)
+		}
+		return nil
+	}
+	if w := e.get(nwTile(0), tokenPixel); w.Code != 200 {
+		t.Errorf("tile inside NRW: %d", w.Code)
+	}
+	if w := e.get(worldTile(0), tokenPixel); w.Code != 502 {
+		t.Errorf("tile in France: %d", w.Code)
+	}
+	if w := e.get("/v1/tiles/11/1062/685.jpg", tokenPixel); w.Code != 502 { // Cologne below zoom 12
+		t.Errorf("low zoom: %d", w.Code)
+	}
+	if want := []string{"aerial_dop", "aerial", "aerial"}; !slices.Equal(e.tiles.layers, want) {
+		t.Errorf("layers %v, want %v", e.tiles.layers, want)
+	}
+	if e.cache.puts != 1 {
+		t.Errorf("%d tiles cached", e.cache.puts)
+	}
+	cfg := DefaultConfig()
+	cfg.CoveredLayer = ""
+	e = newEnv(t, cfg)
+	if e.get(nwTile(0), tokenPixel); !slices.Equal(e.tiles.layers, []string{"aerial"}) {
+		t.Errorf("without the second layer: %v", e.tiles.layers)
+	}
+}
+
+// A state server that hangs must not occupy all slots, and after a few timeouts its tiles fail at once.
+func TestHangingSource(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.UpstreamTimeout = 300 * time.Millisecond
+	e := newEnv(t, cfg)
+	e.tiles.fail = func(layer string, z, x, y int) error {
+		if layer != "aerial_dop" {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+		return fmt.Errorf("%w: status 500", upstream.ErrSource)
+	}
+	codes := make(chan int, 30)
+	begin := time.Now()
+	for i := range 30 {
+		go func() { codes <- e.get(nwTile(i), tokenPixel).Code }()
+	}
+	time.Sleep(50 * time.Millisecond)
+	if w := e.get(worldTile(0), tokenPixel); w.Code != 200 || time.Since(begin) > 180*time.Millisecond {
+		t.Errorf("tile of another source: %d after %v", w.Code, time.Since(begin))
+	}
+	for range 30 {
+		if c := <-codes; c != 502 {
+			t.Errorf("tile of the hanging source: %d", c)
+		}
+	}
+	if n := e.tiles.count(); n > 1+2*cfg.MaxPerSource {
+		t.Errorf("%d requests to MapProxy", n)
+	}
+	w := e.get(nwTile(50), tokenPixel)
+	if w.Code != 502 || w.Header().Get("Retry-After") != "60" {
+		t.Errorf("during the pause: %d", w.Code)
+	}
+	if !strings.Contains(e.logs.String(), "source=nw") {
+		t.Error("outage not logged")
+	}
+	e.tiles.fail = nil
+	e.clock.advance(cfg.SourcePause)
+	for i := range 3 {
+		if w := e.get(nwTile(60+i), tokenPixel); w.Code != 200 {
+			t.Errorf("after the pause: %d", w.Code)
+		}
+	}
+}
+
+// After panning on, nobody waits for the queued tiles any more: they are not rendered. Running ones are cached.
+func TestAbandonedTiles(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.MaxConcurrent = 1
+	e := newEnv(t, cfg)
+	e.tiles.block = make(chan struct{})
+	e.tiles.inside = make(chan struct{}, 10)
+	ctx, cancel := context.WithCancel(context.Background())
+	codes := make(chan int, 5)
+	get := func(path string) {
+		r := httptest.NewRequest("GET", path, nil).WithContext(ctx)
+		r.Header.Set("Authorization", "Bearer "+tokenPixel)
+		w := httptest.NewRecorder()
+		e.srv.Handler().ServeHTTP(w, r)
+		codes <- w.Code
+	}
+	go get(nwTile(0))
+	<-e.tiles.inside
+	for i := 1; i < 5; i++ {
+		go get(nwTile(i))
+	}
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	for range 5 {
+		if c := <-codes; c != 499 {
+			t.Errorf("code %d", c)
+		}
+	}
+	close(e.tiles.block)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if _, ok := e.cache.Get(tilecache.Key{Z: 14, X: 8500, Y: 5480}); ok {
+			break
+		}
+	}
+	if w := e.get(nwTile(0), tokenPixel); w.Code != 200 {
+		t.Error(w.Code)
+	}
+	if n := e.tiles.count(); n != 1 {
+		t.Errorf("%d renderings, want only the running one", n)
 	}
 }

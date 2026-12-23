@@ -63,7 +63,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	client, err := upstream.NewClient(cfg.UpstreamURL, cfg.UpstreamLayer, cfg.UpstreamGrid, cfg.Server.UpstreamTimeout)
+	client, err := upstream.NewClient(cfg.UpstreamURL, cfg.UpstreamGrid, cfg.Server.UpstreamTimeout)
 	if err != nil {
 		return err
 	}

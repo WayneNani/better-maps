@@ -32,6 +32,7 @@ import (
 
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/auth"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/render"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/sources"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/tilecache"
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/upstream"
@@ -39,7 +40,7 @@ import (
 
 // TileSource renders tiles (the MapProxy client; a fake in tests).
 type TileSource interface {
-	Tile(ctx context.Context, z, x, y int) ([]byte, error)
+	Tile(ctx context.Context, layer string, z, x, y int) ([]byte, error)
 }
 
 // Cache stores rendered tiles (tilecache.Cache; may be nil).
@@ -58,12 +59,19 @@ type Config struct {
 	// affected.
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
-	// Concurrent tile renderings in MapProxy (each may ask a state server); further cache misses
-	// wait up to QueueTimeout, then 503.
+	// MapProxy layers: Layer with all sources, CoveredLayer without the background (Sentinel-2), used for
+	// tiles that the state orthophotos cover completely (empty = always Layer).
+	Layer, CoveredLayer string
+	// Concurrent tile renderings in MapProxy (each may ask a state server), in total and per source, so that
+	// one slow server cannot occupy all slots; further cache misses wait up to QueueTimeout, then 503.
 	MaxConcurrent int
+	MaxPerSource  int
 	QueueTimeout  time.Duration
 	// Timeout of one rendering.
 	UpstreamTimeout time.Duration
+	// After SourceFailures failures in a row a source is not asked for SourcePause: its tiles fail at once.
+	SourceFailures int
+	SourcePause    time.Duration
 	// Cache-Control max-age of tiles for the clients.
 	ClientMaxAge time.Duration
 }
@@ -78,9 +86,14 @@ func DefaultConfig() Config {
 		RateBurst:             300,
 		UnauthorizedPerSecond: 5,
 		UnauthorizedBurst:     20,
+		Layer:                 "aerial",
+		CoveredLayer:          "aerial_dop",
 		MaxConcurrent:         12,
+		MaxPerSource:          6,
 		QueueTimeout:          10 * time.Second,
-		UpstreamTimeout:       30 * time.Second,
+		UpstreamTimeout:       14 * time.Second,
+		SourceFailures:        4,
+		SourcePause:           time.Minute,
 		ClientMaxAge:          7 * 24 * time.Hour,
 	}
 }
@@ -95,8 +108,8 @@ type Server struct {
 	log     *slog.Logger
 	perTok  *ratelimit.Limiter
 	unauth  *ratelimit.Limiter
-	slots   chan struct{}
-	flight  upstream.Group[tilecache.Key, []byte]
+	queue   *render.Queue[tilecache.Key, []byte]
+	breaker *render.Breaker
 	now     func() time.Time
 }
 
@@ -106,9 +119,9 @@ func New(cfg Config, tokens *auth.Store, tiles TileSource, cache Cache, srcs *so
 	if now == nil {
 		now = time.Now
 	}
-	if cfg.MaxConcurrent <= 0 {
-		cfg.MaxConcurrent = 1
-	}
+	cfg.MaxConcurrent = max(1, cfg.MaxConcurrent)
+	cfg.MaxPerSource = max(1, cfg.MaxPerSource)
+	cfg.SourceFailures = max(1, cfg.SourceFailures)
 	return &Server{
 		cfg:     cfg,
 		tokens:  tokens,
@@ -118,7 +131,8 @@ func New(cfg Config, tokens *auth.Store, tiles TileSource, cache Cache, srcs *so
 		log:     logger,
 		perTok:  ratelimit.New(cfg.RatePerMinute/60, cfg.RateBurst, now),
 		unauth:  ratelimit.New(cfg.UnauthorizedPerSecond, cfg.UnauthorizedBurst, now),
-		slots:   make(chan struct{}, cfg.MaxConcurrent),
+		queue:   render.NewQueue[tilecache.Key, []byte](cfg.MaxConcurrent, cfg.MaxPerSource, cfg.QueueTimeout),
+		breaker: render.NewBreaker(cfg.SourceFailures, cfg.SourcePause, now),
 		now:     now,
 	}
 }
@@ -313,35 +327,22 @@ func (s *Server) handleTile(w http.ResponseWriter, r *http.Request) {
 	}
 	ri.cache = "miss"
 
-	data, err, shared := s.flight.Do(key, func() ([]byte, error) {
-		// Limit the load on MapProxy and, through it, on the state servers.
-		timer := time.NewTimer(s.cfg.QueueTimeout)
-		select {
-		case s.slots <- struct{}{}:
-			timer.Stop()
-		case <-timer.C:
-			return nil, errOverloaded
-		}
-		defer func() { <-s.slots }()
-		// Not the client's context: other clients may wait for the same tile, and a finished
-		// rendering is worth caching anyway.
-		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.UpstreamTimeout)
-		defer cancel()
-		data, err := s.tiles.Tile(ctx, key.Z, key.X, key.Y)
-		if err == nil && s.cache != nil {
-			if perr := s.cache.Put(key, data); perr != nil {
-				s.log.Warn("tile cache", "error", perr.Error())
-			}
-		}
-		return data, err
-	})
+	need := s.sources.ForTile(key.Z, key.X, key.Y)
+	data, err, shared := s.queue.Do(r.Context(), key, need.Sources, func() ([]byte, error) { return s.render(key, need) })
 	if shared {
 		ri.cache = "shared"
 	}
 	switch {
 	case err == nil:
 		s.writeTile(w, r, data)
-	case errors.Is(err, errOverloaded):
+	case r.Context().Err() != nil:
+		ri.reason = "client_gone"
+		writeError(w, 499, "client_closed_request")
+	case errors.Is(err, errSourceDown):
+		ri.reason = "source_down"
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(s.cfg.SourcePause.Seconds()))))
+		writeError(w, http.StatusBadGateway, "backend_error")
+	case errors.Is(err, render.ErrOverloaded):
 		ri.reason = "overloaded"
 		w.Header().Set("Retry-After", "2")
 		writeError(w, http.StatusServiceUnavailable, "overloaded")
@@ -355,7 +356,36 @@ func (s *Server) handleTile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var errOverloaded = errors.New("overloaded")
+var errSourceDown = errors.New("imagery source is down")
+
+// render asks MapProxy for a tile and caches it.
+func (s *Server) render(key tilecache.Key, need sources.Tile) ([]byte, error) {
+	if !s.breaker.Allow(need.Sources) {
+		return nil, errSourceDown
+	}
+	layer := s.cfg.Layer
+	if !need.Background && s.cfg.CoveredLayer != "" {
+		layer = s.cfg.CoveredLayer
+	}
+	// Not the client's context: a finished rendering is worth caching even if the client has gone.
+	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.UpstreamTimeout)
+	defer cancel()
+	data, err := s.tiles.Tile(ctx, layer, key.Z, key.X, key.Y)
+	switch {
+	case err == nil:
+		s.breaker.Success(need.Sources)
+		if s.cache != nil {
+			if err := s.cache.Put(key, data); err != nil {
+				s.log.Warn("tile cache", "error", err.Error())
+			}
+		}
+	case errors.Is(err, upstream.ErrSource):
+		if id := s.breaker.Failure(need.Sources); id != "" {
+			s.log.Warn("imagery source is down, not asked for a while", "source", id, "pause", s.cfg.SourcePause.String())
+		}
+	}
+	return data, err
+}
 
 func (s *Server) writeTile(w http.ResponseWriter, r *http.Request, data []byte) {
 	h := w.Header()

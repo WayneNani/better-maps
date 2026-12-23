@@ -28,14 +28,15 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != ":8080" || c.UpstreamURL != "http://127.0.0.1:8081" || c.UpstreamLayer != "aerial" ||
+	if c.Listen != ":8080" || c.UpstreamURL != "http://127.0.0.1:8081" || c.Server.Layer != "aerial" ||
+		c.Server.CoveredLayer != "aerial_dop" || c.Server.MaxPerSource != 6 ||
 		c.UpstreamGrid != "webmercator" || c.TokensFile != "/config/tokens" || c.SourcesFile != "/config/sources.json" ||
 		c.CacheDir != "" || c.CacheMaxBytes != 1<<30 || c.CacheMaxAge != 30*24*time.Hour ||
 		c.LogLevel != slog.LevelInfo || c.ReloadTokens != 30*time.Second {
 		t.Fatalf("%+v", c)
 	}
 	if c.Server.MaxZoom != 19 || c.Server.RatePerMinute != 600 || c.Server.RateBurst != 300 ||
-		c.Server.MaxConcurrent != 12 || c.Server.UpstreamTimeout != 30*time.Second {
+		c.Server.MaxConcurrent != 12 || c.Server.UpstreamTimeout != 14*time.Second {
 		t.Fatalf("%+v", c.Server)
 	}
 }
@@ -45,7 +46,7 @@ func TestEnvAndFlags(t *testing.T) {
 		"IMAGERY_UPSTREAM_URL": "http://mapproxy:8080", "IMAGERY_MAX_ZOOM": "18", "IMAGERY_RATE_PER_MINUTE": "120",
 		"IMAGERY_RATE_BURST": "40", "IMAGERY_LOG_LEVEL": "debug", "IMAGERY_UPSTREAM_TIMEOUT": "3s",
 		"IMAGERY_CACHE_DIR": "/cache", "IMAGERY_CACHE_MAX_MB": "200", "IMAGERY_CACHE_MAX_AGE": "48h",
-		"IMAGERY_MAX_CONCURRENT": "2",
+		"IMAGERY_MAX_CONCURRENT": "2", "IMAGERY_MAX_PER_SOURCE": "1", "IMAGERY_UPSTREAM_COVERED_LAYER": "dop",
 	}))
 	c, err := Parse([]string{"-max-zoom", "17", "-tokens-file", "/b"}, env, io.Discard)
 	if err != nil {
@@ -54,7 +55,7 @@ func TestEnvAndFlags(t *testing.T) {
 	if c.UpstreamURL != "http://mapproxy:8080" || c.TokensFile != "/b" || c.Server.MaxZoom != 17 ||
 		c.Server.RatePerMinute != 120 || c.Server.RateBurst != 40 || c.LogLevel != slog.LevelDebug ||
 		c.Server.UpstreamTimeout != 3*time.Second || c.CacheDir != "/cache" || c.CacheMaxBytes != 200<<20 ||
-		c.CacheMaxAge != 48*time.Hour || c.Server.MaxConcurrent != 2 {
+		c.CacheMaxAge != 48*time.Hour || c.Server.MaxConcurrent != 2 || c.Server.MaxPerSource != 1 || c.Server.CoveredLayer != "dop" {
 		t.Fatalf("%+v", c)
 	}
 }

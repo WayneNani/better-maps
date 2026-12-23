@@ -123,16 +123,44 @@ func (c *Coverage) IntersectsBBox(b BBox) bool {
 	if !c.BBox.Intersects(b) {
 		return false
 	}
-	corners := [4]Point{{b.MinLon, b.MinLat}, {b.MaxLon, b.MinLat}, {b.MaxLon, b.MaxLat}, {b.MinLon, b.MaxLat}}
+	corners := b.corners()
 	for _, p := range corners {
 		if c.ContainsPoint(p) {
 			return true
 		}
 	}
+	return c.outlineTouches(b)
+}
+
+// ContainsBBox reports whether the whole box lies in one part of the coverage: a corner does, and no outline (of a
+// polygon or a hole) runs through the box.
+func (c *Coverage) ContainsBBox(b BBox) bool {
+	if c == nil {
+		return true
+	}
+	for _, p := range b.corners() {
+		if !c.ContainsPoint(p) {
+			return false
+		}
+	}
+	return !c.outlineTouches(b)
+}
+
+func (b BBox) corners() [4]Point {
+	return [4]Point{{b.MinLon, b.MinLat}, {b.MaxLon, b.MinLat}, {b.MaxLon, b.MaxLat}, {b.MinLon, b.MaxLat}}
+}
+
+// outlineTouches reports whether a vertex of the coverage lies in the box or an edge crosses it.
+func (c *Coverage) outlineTouches(b BBox) bool {
+	corners := b.corners()
 	for _, poly := range c.Polygons {
 		for _, ring := range poly {
 			for i := range ring {
 				a, z := ring[i], ring[(i+1)%len(ring)]
+				if max(a.Lon, z.Lon) < b.MinLon || min(a.Lon, z.Lon) > b.MaxLon ||
+					max(a.Lat, z.Lat) < b.MinLat || min(a.Lat, z.Lat) > b.MaxLat {
+					continue
+				}
 				if b.Contains(a) {
 					return true
 				}
