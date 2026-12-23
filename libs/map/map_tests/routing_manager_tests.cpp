@@ -96,6 +96,16 @@ UNIT_TEST(RoutingManager_RestoredStartIsMyPositionWithTheFirstLocation)
   TEST_EQUAL(route.m_recommendations, 1, ());
 }
 
+UNIT_TEST(RoutingManager_RestoredStartSetAgainAtTheSamePlaceWaits)
+{
+  RestoredRoute route;
+  // The route planner sets the loaded points again.
+  route.Manager().AddRoutePoint(MakePoint(RouteMarkType::Start, kHome, false /* isMyPosition */));
+  route.Manager().AddRoutePoint(MakePoint(RouteMarkType::Finish, kOffice, false /* isMyPosition */));
+  route.SetLocation();
+  TEST_EQUAL(route.m_recommendations, 1, ());
+}
+
 UNIT_TEST(RoutingManager_RestoredStartChangedByTheUserStays)
 {
   RestoredRoute route;

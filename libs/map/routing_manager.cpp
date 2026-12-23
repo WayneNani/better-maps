@@ -1096,6 +1096,15 @@ void RoutingManager::AddRoutePoint(RouteMarkData && markData, bool reorderInterm
   ASSERT(m_bmManager != nullptr, ());
   RoutePointsLayout routePoints(*m_bmManager);
 
+  // better-maps: the route planner sets the points of a restored route again; the start still waits for my position.
+  if (m_startWaitsForMyPosition && markData.m_pointType == RouteMarkType::Start && !markData.m_isMyPosition)
+  {
+    auto const * start = routePoints.GetRoutePoint(RouteMarkType::Start);
+    if (start != nullptr && start->GetMarkData().m_replaceWithMyPositionAfterRestart &&
+        start->GetPivot().EqualDxDy(markData.m_position, mercator::kPointEqualityEps))
+      markData.m_replaceWithMyPositionAfterRestart = true;
+  }
+
   // Always replace start and finish points.
   if (markData.m_pointType == RouteMarkType::Start || markData.m_pointType == RouteMarkType::Finish)
     routePoints.RemoveRoutePoint(markData.m_pointType);
