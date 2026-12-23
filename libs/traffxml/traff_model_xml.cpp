@@ -2,11 +2,17 @@
 #include "traffxml/traff_model.hpp"
 
 #include "base/logging.hpp"
+#include "base/string_utils.hpp"
 
+#include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstring>
+#include <exception>
 #include <iomanip>
+#include <limits>
 #include <optional>
-#include <type_traits>
+#include <string_view>
 #include <utility>
 
 #include <boost/bimap.hpp>
@@ -142,71 +148,106 @@ const boost::bimap<std::string, traffic::SpeedGroup> kSpeedGroupMap = MakeBimap<
   {"UNKNOWN", traffic::SpeedGroup::Unknown}
 });
 
+namespace
+{
+/*
+ * Everything parsed here may come from a server or another app. The functions which convert text to numbers never throw
+ * and never wrap around: a value which cannot be represented is treated like a missing one. They do not depend on the
+ * locale, unlike `std::stod()` (which stops at the decimal point on a German system).
+ */
+std::string_view constexpr kWhitespace = " \t\r\n";
+
+/// Longest string which is parsed as a duration, much longer than any valid one.
+size_t constexpr kMaxDurationLength = 64;
+
+/// Splits off and returns the first word of `text`, which is empty if there is none.
+std::string_view NextWord(std::string_view & text)
+{
+  text.remove_prefix(std::min(text.find_first_not_of(kWhitespace), text.size()));
+  auto const word = text.substr(0, text.find_first_of(kWhitespace));
+  text.remove_prefix(word.size());
+  return word;
+}
+
+/// Parses the integer `text` starts with (after whitespace); anything after it is ignored.
+template <typename Value>
+std::optional<Value> ParseInteger(std::string_view text)
+{
+  auto word = NextWord(text);
+  if (word.starts_with('+'))
+    word.remove_prefix(1);
+  Value result{};
+  if (std::from_chars(word.data(), word.data() + word.size(), result).ec != std::errc())
+    return std::nullopt;
+  return result;
+}
+
+/// Parses the finite real number `text` starts with (after whitespace); anything after it is ignored.
+std::optional<double> ParseReal(std::string_view text)
+{
+  auto word = NextWord(text);
+  if (word.starts_with('+'))
+    word.remove_prefix(1);
+  word = word.substr(0, word.find_first_not_of("+-.0123456789eE"));
+  if (word.ends_with('.'))
+    word.remove_suffix(1);
+  double result = 0;
+  if (!strings::to_double(std::string(word), result))
+    return std::nullopt;
+  return result;
+}
+
+/// Returns `text` in a length suitable for the log.
+std::string ForLog(std::string const & text)
+{
+  size_t constexpr kMaxLength = 100;
+  return text.size() <= kMaxLength ? text : text.substr(0, kMaxLength) + "...";
+}
+}  // namespace
+
 /**
  * @brief Retrieves an integer value from an attribute.
  *
  * @param attribute The XML attribute to retrieve.
  * @param value The variable which will receive the value, must be of an integer type
- * @return `true` on success, `false` if the attribute is not set or does not contain an integer value.
+ * @return `true` on success, `false` if the attribute is not set or does not contain an integer value in the range of
+ * `Value` (`value` is unchanged in this case).
  */
 template <typename Value>
 bool IntegerFromXml(pugi::xml_attribute const & attribute, Value & value)
 {
-  if (attribute.empty())
+  auto const result = ParseInteger<Value>(attribute.as_string());
+  if (!result)
     return false;
-  try
-  {
-    value = static_cast<Value>(is_signed<Value>::value
-                               ? std::stoll(attribute.as_string())
-                               : std::stoull(attribute.as_string()));
-    return true;
-  }
-  catch (std::invalid_argument const& ex)
-  {
-    return false;
-  }
+  value = *result;
+  return true;
 }
 
 /**
  * @brief Retrieves an integer value from an attribute.
  *
  * @param attribute The XML attribute to retrieve.
- * @return `true` on success, `false` if the attribute is not set or does not contain an integer value.
+ * @return The value, or `std::nullopt` if the attribute is not set or does not contain an integer value in the range of
+ * `Value`.
  */
-std::optional<int> OptionalIntegerFromXml(pugi::xml_attribute const & attribute)
+template <typename Value>
+std::optional<Value> OptionalIntegerFromXml(pugi::xml_attribute const & attribute)
 {
-  if (attribute.empty())
-    return std::nullopt;
-  try
-  {
-    int result = std::stoi(attribute.as_string());
-    return result;
-  }
-  catch (std::invalid_argument const& ex)
-  {
-    return std::nullopt;
-  }
+  return ParseInteger<Value>(attribute.as_string());
 }
 
 /**
  * @brief Retrieves a float value from an attribute.
  *
  * @param attribute The XML attribute to retrieve.
- * @return `true` on success, `false` if the attribute is not set or does not contain a float value.
+ * @return The value, or `std::nullopt` if the attribute is not set or does not contain a finite float value.
  */
 std::optional<float> OptionalFloatFromXml(pugi::xml_attribute const & attribute)
 {
-  if (attribute.empty())
+  auto const result = ParseReal(attribute.as_string());
+  if (!result || std::abs(*result) > std::numeric_limits<float>::max())
     return std::nullopt;
-  try
-  {
-    float result = std::stof(attribute.as_string());
-    return result;
-  }
-  catch (std::invalid_argument const& ex)
-  {
-    return std::nullopt;
-  }
+  return static_cast<float>(*result);
 }
 
 /**
@@ -399,7 +440,7 @@ bool EnumFromXml(pugi::xml_attribute const & attribute, Value & value,
       return true;
     }
     else
-      LOG(LWARNING, ("Unknown value for", attribute.name(), ":", string, "(ignoring)"));
+      LOG(LWARNING, ("Unknown value for", attribute.name(), ":", ForLog(string), "(ignoring)"));
   }
   return false;
 }
@@ -426,7 +467,7 @@ std::optional<Value> OptionalEnumFromXml(pugi::xml_attribute const & attribute,
     if (it != map.left.end())
       return it->second;
     else
-      LOG(LWARNING, ("Unknown value for", attribute.name(), ":", string, "(ignoring)"));
+      LOG(LWARNING, ("Unknown value for", attribute.name(), ":", ForLog(string), "(ignoring)"));
   }
   return std::nullopt;
 }
@@ -504,23 +545,15 @@ bool LatLonFromXml(pugi::xml_node const & node, ms::LatLon & latLon)
   std::string string;
   if (StringFromXml(node, string))
   {
-    static boost::regex latLonRegex("([+-]?[0-9]*\\.?[0-9]*)\\s+([+-]?[0-9]*\\.?[0-9]*)");
-    boost::smatch latLonMatcher;
-    if (boost::regex_search(string, latLonMatcher, latLonRegex) && latLonMatcher[1].matched && latLonMatcher[2].matched)
+    std::string_view text = string;
+    auto const lat = ParseReal(NextWord(text));
+    auto const lon = ParseReal(NextWord(text));
+    if (lat && lon && std::abs(*lat) <= ms::LatLon::kMaxLat && std::abs(*lon) <= ms::LatLon::kMaxLon)
     {
-      try
-      {
-        latLon.m_lat = std::stod(latLonMatcher[1]);
-        latLon.m_lon = std::stod(latLonMatcher[2]);
-        return true;
-      }
-      catch (std::invalid_argument const& ex)
-      {
-        LOG(LWARNING, ("Not a valid coordinate pair:", string));
-      }
+      latLon = ms::LatLon(*lat, *lon);
+      return true;
     }
-    else
-      LOG(LWARNING, ("Not a valid coordinate pair:", string));
+    LOG(LWARNING, ("Not a valid coordinate pair:", ForLog(string)));
   }
   return false;
 }
@@ -567,7 +600,8 @@ void PointToXml(Point const & point, std::string name, pugi::xml_node & parentNo
     node.append_attribute("junction_ref").set_value(point.m_junctionRef.value());
 
   std::ostringstream coord_ss;
-  coord_ss << std::fixed << std::setprecision(5)
+  // Precise enough for coordinates to be the same when parsed again: a different location would be decoded again.
+  coord_ss << std::fixed << std::setprecision(7)
            << std::showpos << point.m_coordinates.m_lat << " " << point.m_coordinates.m_lon;
   node.text() = coord_ss.str().c_str();
 }
@@ -645,7 +679,7 @@ void LocationToXml(TraffLocation const & location, pugi::xml_node & node)
   if (location.m_roadRef)
     node.append_attribute("road_ref").set_value(location.m_roadRef.value());
   if (location.m_roadName)
-    node.append_attribute("roadName").set_value(location.m_roadName.value());
+    node.append_attribute("road_name").set_value(location.m_roadName.value());
   if (location.m_territory)
     node.append_attribute("territory").set_value(location.m_territory.value());
   if (location.m_town)
@@ -689,25 +723,29 @@ std::optional<uint16_t> OptionalDurationFromXml(pugi::xml_attribute const & attr
    * 1 h
    * 30 min
    */
-  static boost::regex durationRegex("(([0-9]+):([0-9]{2}))|(([0-9]+) *h)|(([0-9]+) *min)");
+  if (durationString.size() > kMaxDurationLength)
+  {
+    LOG(LINFO, ("Not a valid duration:", ForLog(durationString)));
+    return std::nullopt;
+  }
+
+  static boost::regex const durationRegex("(([0-9]+):([0-9]{2}))|(([0-9]+) *h)|(([0-9]+) *min)");
   boost::smatch durationMatcher;
 
   if (boost::regex_search(durationString, durationMatcher, durationRegex))
   {
-    if (!durationMatcher.str(2).empty() && !durationMatcher.str(3).empty())
-      return std::stoi(durationMatcher[2]) * 60 + std::stoi(durationMatcher[3]);
-    else if (!durationMatcher.str(5).empty())
-      return std::stoi(durationMatcher[5]) * 60;
-    else if (!durationMatcher.str(7).empty())
-      return std::stoi(durationMatcher[7]);
-    UNREACHABLE();
-    return std::nullopt;
+    // An empty group yields 0, one which is out of range yields nullopt.
+    auto const group = [&durationMatcher](int index) -> std::optional<uint64_t>
+    { return durationMatcher[index].matched ? ParseInteger<uint32_t>(durationMatcher.str(index)) : 0; };
+
+    auto const hours = group(durationMatcher[2].matched ? 2 : 5);
+    auto const minutes = group(durationMatcher[3].matched ? 3 : 7);
+    if (hours && minutes && *hours * 60 + *minutes <= std::numeric_limits<uint16_t>::max())
+      return static_cast<uint16_t>(*hours * 60 + *minutes);
   }
-  else
-  {
-    LOG(LINFO, ("Not a valid duration:", durationString));
-    return std::nullopt;
-  }
+
+  LOG(LINFO, ("Not a valid duration:", durationString));
+  return std::nullopt;
 }
 
 /**
@@ -741,14 +779,14 @@ bool EventFromXml(pugi::xml_node const & node, TraffEvent & event)
   if (!EnumFromXml(node.attribute("type"), event.m_type, kEventTypeMap))
     return false;
 
-  event.m_length = OptionalIntegerFromXml(node.attribute("length"));
-  event.m_probability = OptionalIntegerFromXml(node.attribute("probability"));
+  event.m_length = OptionalIntegerFromXml<uint16_t>(node.attribute("length"));
+  event.m_probability = OptionalIntegerFromXml<uint8_t>(node.attribute("probability"));
 
   event.m_qDurationMins = OptionalDurationFromXml(node.attribute("q_duration"));
 
   // TODO other quantifiers (not yet implemented in struct)
 
-  event.m_speed = OptionalIntegerFromXml(node.attribute("speed"));
+  event.m_speed = OptionalIntegerFromXml<uint8_t>(node.attribute("speed"));
 
   // TODO supplementary information (not yet implemented in struct)
   return true;
@@ -1092,7 +1130,7 @@ void MessageToXml(TraffMessage const & message, pugi::xml_node node)
   if (!message.m_events.empty())
   {
     auto eventsNode = node.append_child("events");
-    for (auto const event : message.m_events)
+    for (auto const & event : message.m_events)
     {
       auto eventNode = eventsNode.append_child("event");
       EventToXml(event, eventNode);
@@ -1129,18 +1167,25 @@ bool FeedFromXml(pugi::xml_node const & node,
   if (messages.empty())
     return true;
 
-  // TODO try block?
   for (auto const & xpathNode : messages)
   {
     auto const messageNode = xpathNode.node();
-    TraffMessage message;
-    if (MessageFromXml(messageNode, dataSource, message))
+    // A message which cannot be parsed must not affect the others.
+    try
     {
-      feed.push_back(message);
-      result = true;
+      TraffMessage message;
+      if (MessageFromXml(messageNode, dataSource, message))
+      {
+        feed.push_back(std::move(message));
+        result = true;
+      }
+      else
+        LOG(LWARNING, ("Could not parse message, skipping"));
     }
-    else
-      LOG(LWARNING, ("Could not parse message, skipping"));
+    catch (std::exception const & e)
+    {
+      LOG(LWARNING, ("Could not parse message, skipping:", e.what()));
+    }
   }
   return result;
 }
