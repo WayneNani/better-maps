@@ -1,5 +1,6 @@
 # Shared settings for the indoor-server scripts. Source this file, do not run it.
 # All values can be overridden through the environment.
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this file
 
 INDOOR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -23,13 +24,16 @@ export INDOOR_TOKENS_FILE="${INDOOR_TOKENS_FILE:-${XDG_CONFIG_HOME:-$HOME/.confi
 export INDOOR_RATE_PER_MINUTE="${INDOOR_RATE_PER_MINUTE:-120}"
 export INDOOR_RATE_BURST="${INDOOR_RATE_BURST:-60}"
 export INDOOR_LOG_LEVEL="${INDOOR_LOG_LEVEL:-info}"
+# After replacing the data: the /readyz of the gateway tells whether it serves venues ("" = no check).
+INDOOR_VERIFY_URL="${INDOOR_VERIFY_URL-http://127.0.0.1:$INDOOR_PORT/readyz}"
+INDOOR_VERIFY_TIMEOUT="${INDOOR_VERIFY_TIMEOUT:-60}"
 export INDOOR_USER_AGENT="${INDOOR_USER_AGENT:-better-maps-indoor-fetch/1.0 (self-hosted indoor map server)}"
 
 INDOOR_INPUT_DIR="$INDOOR_CACHE/input"
 INDOOR_DATA_DIR="$INDOOR_CACHE/data"
 # Image of the import step (osmium-tool from Debian). Shared with services/route-server, which builds the same
 # image from an identical osmium.Containerfile; whichever service builds it first, the other reuses it.
-OSMIUM_IMAGE=localhost/bettermaps-osmium:latest
+OSMIUM_IMAGE="${OSMIUM_IMAGE:-localhost/bettermaps-osmium:latest}"
 GATEWAY_IMAGE=localhost/bettermaps-indoor-gateway:latest
 
 log() { printf '[indoor %s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }

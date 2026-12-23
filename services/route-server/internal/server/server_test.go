@@ -264,26 +264,28 @@ func TestDefaultRateLimitAllowsChargingPlanner(t *testing.T) {
 	}
 }
 
+// A flood of wrong tokens is throttled, but never locks out the devices with a valid one.
 func TestUnauthorizedFloodIsThrottled(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.UnauthorizedPerSecond = 1
 	cfg.UnauthorizedBurst = 2
 	e := newEnv(t, cfg)
 	bad := strings.Repeat("z", 43)
-	for i := 0; i < 2; i++ {
-		if w := e.route(bad, validBody); w.Code != 401 {
-			t.Fatalf("attempt %d: %d", i, w.Code)
+	for i := 0; i < 30; i++ {
+		want := 401
+		if i >= 2 {
+			want = 429
 		}
-	}
-	if w := e.route(bad, validBody); w.Code != 429 {
-		t.Fatalf("flood: %d", w.Code)
+		if w := e.route(bad, validBody); w.Code != want {
+			t.Fatalf("attempt %d: %d, want %d", i, w.Code, want)
+		}
+		if w := e.route(tokenPixel, validBody); w.Code != 200 {
+			t.Fatalf("valid token during the flood, request %d: %d", i, w.Code)
+		}
 	}
 	e.clock.advance(time.Second)
-	// Valid tokens refund their probe, so they are never locked out by their own requests.
-	for i := 0; i < 5; i++ {
-		if w := e.route(tokenPixel, validBody); w.Code != 200 {
-			t.Fatalf("valid token %d: %d", i, w.Code)
-		}
+	if w := e.route(bad, validBody); w.Code != 401 {
+		t.Fatalf("after the flood: %d", w.Code)
 	}
 }
 

@@ -1,7 +1,9 @@
 # MapProxy configuration of the better-maps imagery proxy.
 #
-# One layer "aerial" in WebMercator (XYZ, origin top left), served only as WMTS REST
-# (/wmts/aerial/webmercator/{z}/{x}/{y}.jpeg) to the gateway on the internal network. MapProxy itself does not
+# Two layers in WebMercator (XYZ, origin top left), served only as WMTS REST
+# (/wmts/<layer>/webmercator/{z}/{x}/{y}.jpeg) to the gateway on the internal network: "aerial" with all sources, and
+# "aerial_dop" without Sentinel-2, which the gateway uses for tiles that the state orthophotos cover completely (no
+# request to EOX, and an outage of EOX does not matter there). MapProxy itself does not
 # store tiles (disable_storage): the gateway caches what devices asked for, with a size and age limit. Nothing is
 # seeded.
 #
@@ -24,15 +26,21 @@ layers:
   - name: aerial
     title: Luftbild (better-maps)
     sources: [aerial]
+  - name: aerial_dop
+    title: Luftbild, nur DOP (better-maps)
+    sources: [aerial_dop]
 
 caches:
-  aerial:
+  aerial: &aerial
     grids: [webmercator]
     sources: [s2cloudless, nw, rp, he, ni, by, bw, sl, th, sn, bb, be, sh]
     format: image/jpeg
     disable_storage: true
     meta_size: [1, 1]
     meta_buffer: 0
+  aerial_dop:
+    <<: *aerial
+    sources: [nw, rp, he, ni, by, bw, sl, th, sn, bb, be, sh]
 
 grids:
   webmercator:
@@ -53,7 +61,8 @@ globals:
         encoding_options:
           jpeg_quality: 85
   http:
-    client_timeout: 20
+    # Below the gateway's timeout (IMAGERY_UPSTREAM_TIMEOUT, 14 s), which is below the app's (15 s).
+    client_timeout: 10
     hide_error_details: true
     headers:
       User-Agent: "better-maps-imagery-proxy/0.1 (self-hosted tile proxy of an open-source map app; low volume, cached)"

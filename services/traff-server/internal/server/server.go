@@ -6,8 +6,9 @@
 //	GET  /, GET /traff    short usage text (Bearer token required)
 //	GET  /status          state of the store and the sources as JSON (Bearer token required)
 //	GET  /healthz         "ok" (no token, no information)
+//	GET  /readyz          "ok" or 503 with one word: "stale", "starting" (no token)
 //
-// Every path except /healthz needs "Authorization: Bearer <token>" with a device token from the
+// Every path except /healthz and /readyz needs "Authorization: Bearer <token>" with a device token from the
 // token file (see internal/auth); without it the answer is 401 without details, before the request
 // body is read. Each token has its own rate limit (429 with Retry-After). Without a token store
 // (TRAFF_INSECURE_NO_AUTH, local development only) every request is accepted.
@@ -29,6 +30,7 @@ import (
 
 	"github.com/WayneNani/better-maps/services/traff-server/internal/auth"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/traff-server/internal/ready"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/source"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/store"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/subscription"
@@ -43,7 +45,8 @@ type Limits struct {
 	// Per token: RatePerMinute requests per minute on average, up to RateBurst at once.
 	RatePerMinute float64
 	RateBurst     int
-	// Requests with a wrong token, all clients together.
+	// Requests with a wrong token, all clients together: above it 429 instead of 401. Valid tokens are never
+	// affected.
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
 }
@@ -78,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	s.unauth = ratelimit.New(s.Limits.UnauthorizedPerSecond, s.Limits.UnauthorizedBurst, s.Now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.Handle("/status", s.protect(http.HandlerFunc(s.handleStatus)))
 	mux.Handle("/traff", s.protect(http.HandlerFunc(s.handleTraff)))
 	// Unknown paths need a token as well, so that a client without one learns nothing.
@@ -89,6 +93,23 @@ func (s *Server) Handler() http.Handler {
 		s.handleTraff(w, r)
 	})))
 	return s.logRequests(mux)
+}
+
+// ready tells whether all sources delivered current data recently. It does not ask them.
+func (s *Server) ready(context.Context) string {
+	if s.Status == nil {
+		return ""
+	}
+	word := ""
+	for _, st := range s.Status() {
+		switch {
+		case st.Stale:
+			return "stale"
+		case st.LastSuccess.IsZero():
+			word = "starting"
+		}
+	}
+	return word
 }
 
 // Prune drops idle rate limit buckets; call it now and then.
@@ -139,7 +160,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		ri := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, ri)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,
@@ -179,15 +200,15 @@ func (s *Server) protect(next http.Handler) http.Handler {
 		ri := reqInfo(r)
 		label, ok := "", false
 		if token, err := auth.BearerToken(r); err == nil {
-			if allowed, _ := s.unauth.Allow("probe"); !allowed {
-				ri.reason = "unauthorized_flood"
-				writeRetry(w, time.Second)
-				return
-			}
 			label, ok = s.Tokens.Lookup(token)
-			if ok {
-				// A valid token must not use up the budget of failed attempts.
-				s.unauth.Refund("probe")
+			// Only failures are limited: a flood of wrong tokens must not lock out the valid ones. A lookup
+			// costs one hash, less than writing the answer.
+			if !ok {
+				if allowed, _ := s.unauth.Allow("probe"); !allowed {
+					ri.reason = "unauthorized_flood"
+					writeRetry(w, time.Second)
+					return
+				}
 			}
 		}
 		if !ok {
@@ -261,7 +282,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(body)
+	out, err := json.Marshal(body)
+	if err != nil {
+		s.Log.Error("cannot encode status", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeBody(w, r, http.StatusOK, append(out, '\n'))
 }
 
 const infoText = `TraFF server (TraFF 0.8, HTTP transport).
@@ -293,7 +320,11 @@ func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
 		}
 		resp = &traff.Response{Status: traff.StatusInvalid}
 	} else {
-		resp = s.Dispatch(req)
+		device := ""
+		if s.Tokens != nil {
+			device = reqInfo(r).device
+		}
+		resp = s.Dispatch(device, req)
 	}
 	out, err := resp.Marshal()
 	if err != nil {
@@ -308,7 +339,7 @@ func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
 	s.Log.Debug("traff request", "operation", op, "status", resp.Status, "messages", feedLen(resp.Feed))
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(out)
+	writeBody(w, r, http.StatusOK, out)
 }
 
 func feedLen(f *traff.Feed) int {
@@ -340,8 +371,8 @@ func (s *Server) coverageStatus(fl traff.FilterList) string {
 	return traff.StatusOK
 }
 
-// Dispatch executes a parsed request and returns the response.
-func (s *Server) Dispatch(req *traff.Request) *traff.Response {
+// Dispatch executes a parsed request of a device (label of its token) and returns the response.
+func (s *Server) Dispatch(device string, req *traff.Request) *traff.Response {
 	now := s.now()
 	switch req.Operation {
 	case traff.OpGetCapabilities:
@@ -355,7 +386,7 @@ func (s *Server) Dispatch(req *traff.Request) *traff.Response {
 		if status == "" {
 			return &traff.Response{Status: traff.StatusNotCovered}
 		}
-		id, msgs, err := s.Subs.Subscribe(req.Filters, now)
+		id, msgs, err := s.Subs.SubscribeFor(device, req.Filters, now)
 		switch {
 		case errors.Is(err, subscription.ErrRejected):
 			return &traff.Response{Status: traff.StatusSubscriptionRejected}

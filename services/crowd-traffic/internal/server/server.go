@@ -8,8 +8,8 @@
 //	GET  /healthz      aggregate counters
 //
 // Reports can only be submitted through the gateway. The server never reads the client address,
-// headers other than Content-Type, or any other connection metadata, and it does not log
-// requests.
+// headers other than Content-Type, Relay-Secret (gateway, optional) and Authorization (exports,
+// optional), or any other connection metadata, and it does not log requests.
 package server
 
 import (
@@ -50,6 +50,11 @@ type Config struct {
 	RateLimit       float64       // gateway requests per second (global, 0 = unlimited)
 	RateBurst       int
 	ReplayCapacity  int
+	// RelaySecrets: if set, the gateway accepts requests only with one of them in the header Relay-Secret, so that
+	// nobody can bypass the relay and its rate limit per client.
+	RelaySecrets []string
+	// ExportTokens: if set, the exports need one of them as Bearer token.
+	ExportTokens []string
 }
 
 // DefaultConfig returns the production settings.
@@ -69,6 +74,7 @@ func DefaultConfig() Config {
 type Counters struct {
 	Requests        atomic.Uint64
 	BadRequests     atomic.Uint64 // wrong method, media type or size
+	RelayRejected   atomic.Uint64 // missing or wrong relay secret
 	RateLimited     atomic.Uint64
 	UnknownKey      atomic.Uint64
 	DecryptErrors   atomic.Uint64
@@ -111,6 +117,8 @@ type Server struct {
 	log     *slog.Logger
 	started time.Time
 
+	relaySecrets, exportTokens secrets
+
 	// Now and Rand can be replaced in tests.
 	Now  func() time.Time
 	Rand io.Reader
@@ -128,6 +136,9 @@ func New(cfg Config, keys *ohttp.KeyRing, agg *aggregate.Aggregator, log *slog.L
 		log:    log,
 		Now:    time.Now,
 		Rand:   rand.Reader,
+
+		relaySecrets: newSecrets(cfg.RelaySecrets),
+		exportTokens: newSecrets(cfg.ExportTokens),
 	}
 	if cfg.RateLimit > 0 {
 		s.limiter = newTokenBucket(cfg.RateLimit, cfg.RateBurst)
@@ -168,6 +179,12 @@ func writeProblem(w http.ResponseWriter, status int, typ, title string) {
 
 func (s *Server) handleGateway(w http.ResponseWriter, r *http.Request) {
 	s.Counters.Requests.Add(1)
+	// Before the global rate limit, so that requests past the relay do not use up its budget.
+	if !s.relaySecrets.match(r.Header.Get(RelaySecretHeader)) {
+		s.Counters.RelayRejected.Add(1)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != ohttp.ContentTypeRequest {
 		s.Counters.BadRequests.Add(1)
 		http.Error(w, "expected "+ohttp.ContentTypeRequest, http.StatusUnsupportedMediaType)
@@ -291,6 +308,9 @@ func parseBBox(s string) (*protocol.BBox, error) {
 }
 
 func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
+	if !s.exportAllowed(w, r) {
+		return
+	}
 	bbox, err := parseBBox(r.URL.Query().Get("bbox"))
 	if err != nil {
 		http.Error(w, "invalid bbox: "+err.Error(), http.StatusBadRequest)
@@ -307,6 +327,9 @@ func (s *Server) handleTraff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSegments(w http.ResponseWriter, r *http.Request) {
+	if !s.exportAllowed(w, r) {
+		return
+	}
 	bbox, err := parseBBox(r.URL.Query().Get("bbox"))
 	if err != nil {
 		http.Error(w, "invalid bbox: "+err.Error(), http.StatusBadRequest)
@@ -342,6 +365,7 @@ type GatewayHealth struct {
 	Requests        uint64 `json:"requests"`
 	BundlesAccepted uint64 `json:"bundles_accepted"`
 	BadRequests     uint64 `json:"bad_requests"`
+	RelayRejected   uint64 `json:"relay_rejected"`
 	RateLimited     uint64 `json:"rate_limited"`
 	UnknownKey      uint64 `json:"unknown_key"`
 	DecryptErrors   uint64 `json:"decrypt_errors"`
@@ -359,7 +383,7 @@ func (s *Server) Health() Health {
 		UptimeSeconds: int64(now.Sub(s.started) / time.Second),
 		Gateway: GatewayHealth{
 			Requests: c.Requests.Load(), BundlesAccepted: c.BundlesAccepted.Load(), BadRequests: c.BadRequests.Load(),
-			RateLimited: c.RateLimited.Load(), UnknownKey: c.UnknownKey.Load(), DecryptErrors: c.DecryptErrors.Load(),
+			RelayRejected: c.RelayRejected.Load(), RateLimited: c.RateLimited.Load(), UnknownKey: c.UnknownKey.Load(), DecryptErrors: c.DecryptErrors.Load(),
 			Replays: c.Replays.Load(), DateRejected: c.DateRejected.Load(), BadInner: c.BadInner.Load(),
 		},
 		Rejected:      c.Rejected(),

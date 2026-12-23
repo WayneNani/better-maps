@@ -61,6 +61,7 @@ Offset (wie die DB sie liefert, `+01:00`/`+02:00`).
 | `GET /v1/station?eva=…` oder `?name=…&lat=…&lon=…` | DB-Station (EVA-Nummer) einer Haltestelle |
 | `GET /v1/status` | Zustand der DB-Verbindung (`ok`/`paused` mit Grund und Ende), Anfragen, Fehler, Cache-Treffer |
 | `GET /healthz` | `ok`, ohne Token und ohne Inhalt |
+| `GET /readyz` | ohne Token: `200 ok` oder `503 paused`, solange Anfragen an die DB pausieren (fragt die DB nicht) |
 
 Antworten (gekürzt):
 
@@ -111,6 +112,10 @@ Antworten (gekürzt):
 - **Pausen**: Sperre (`OPS_BLOCKED`) → 1 h, verdoppelt bis 12 h; `429` → `Retry-After`, mindestens 1 min, bis
   15 min; 3 Fehler in Folge (5xx, Zeitüberschreitung, Netz) → 30 s bis 10 min. Ein Erfolg setzt zurück. Während
   einer Pause geht keine Anfrage an die DB.
+  Eine Pause verdoppelt sich nur, wenn die DB nach ihrem Ende wieder ablehnt; Antworten auf Anfragen, die beim Beginn
+  der Pause schon unterwegs waren, verdoppeln und verkürzen sie nicht (ein längeres `Retry-After` gilt trotzdem).
+- **Faire Verteilung**: Fragen mehrere Geräte innerhalb von 2 Minuten, bleibt ein Drittel des globalen Limits für die
+  anderen frei, wenn ein Gerät (Token) seinen Anteil aufgebraucht hat. Ein Gerät allein bekommt das volle Limit.
 - **Caches** im Speicher: Abfahrtstafeln je Station und 5-Minuten-Slot 45 s, Zugläufe 45 s, Stationen 7 Tage
   (unbekannte 1 h). Gleichzeitige gleiche Anfragen mehrerer Geräte werden zu **einer** DB-Anfrage zusammengefasst.
   Eine abgebrochene App-Anfrage bricht die DB-Anfrage nicht ab (andere warten evtl. darauf).
@@ -192,7 +197,7 @@ Was die VM zusätzlich braucht (nicht im Homelab-Repo umgesetzt):
    }
    ```
 3. **Firewall**: ausgehend 443 zu `app.services-bahn.de` (Akamai, wechselnde IPs → per Name/Proxy, nicht per IP).
-4. Monitor auf `GET /db/healthz`; `GET /db/v1/status` (mit Token) zeigt, ob die DB den Dienst sperrt.
+4. Monitor auf `GET /db/readyz` (`503 paused`, wenn die DB sperrt oder ausfällt); `GET /db/v1/status` (mit Token) zeigt, ob die DB den Dienst sperrt.
 
 Ressourcen: ~10–20 MB RAM, Caches begrenzt auf 5000 Einträge je Art. Keine Daten auf der Platte, kein Backup nötig
 (außer der Token-Datei).

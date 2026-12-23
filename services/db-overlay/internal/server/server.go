@@ -7,6 +7,7 @@
 //	GET /v1/station?eva=|name=&lat=&lon=                                      DB station of a stop
 //	GET /v1/status                                                            upstream state and caches
 //	GET /healthz                                                              "ok" (no token, no information)
+//	GET /readyz                                                               "ok" or 503 "paused" (no token)
 //
 // All /v1 endpoints need a Bearer token. Errors are JSON objects {"error": "<code>"} (400 bad_request with a fixed
 // "message", 401 unauthorized, 404 not_found, 405 method_not_allowed, 429 rate_limited, 502 upstream_error,
@@ -32,6 +33,7 @@ import (
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/guard"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/overlay"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/ratelimit"
+	"github.com/WayneNani/better-maps/services/db-overlay/internal/ready"
 	"github.com/WayneNani/better-maps/services/db-overlay/internal/vendo"
 )
 
@@ -43,7 +45,8 @@ type Config struct {
 	// Per token: RatePerMinute requests per minute on average, up to RateBurst at once.
 	RatePerMinute float64
 	RateBurst     int
-	// Requests without a valid token, all clients together.
+	// Requests with a wrong token, all clients together: above it 429 instead of 401. Valid tokens are never
+	// affected.
 	UnauthorizedPerSecond float64
 	UnauthorizedBurst     int
 }
@@ -79,6 +82,15 @@ func New(cfg Config, tokens *auth.Store, svc *overlay.Service, logger *slog.Logg
 func (s *Server) Prune() {
 	s.perTok.Prune()
 	s.unauth.Prune()
+	s.svc.Guard().Prune()
+}
+
+// ready tells whether requests to the DB are possible at the moment. It never asks the DB itself.
+func (s *Server) ready(context.Context) string {
+	if s.svc.Guard().Status().State != "ok" {
+		return "paused"
+	}
+	return ""
 }
 
 // Handler returns the HTTP handler.
@@ -97,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, "ok\n")
 	})
+	mux.Handle("/readyz", ready.New(s.ready, s.now))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { writeError(w, http.StatusNotFound, "not_found") })
 	return s.logRequests(mux)
 }
@@ -136,7 +149,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		info := &requestInfo{device: "-"}
 		sw := &statusWriter{ResponseWriter: w}
 		next.ServeHTTP(sw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, info)))
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 			return
 		}
 		attrs := []any{"method", r.Method, "path", logPath(r.URL.Path), "status", sw.status,
@@ -182,15 +195,15 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 		// Authentication first: without a valid token nothing else is looked at.
 		label, ok := "", false
 		if token, err := auth.BearerToken(r); err == nil {
-			if allowed, _ := s.unauth.Allow("probe"); !allowed {
-				ri.reason = "unauthorized_flood"
-				writeRetry(w, http.StatusTooManyRequests, "rate_limited", time.Second)
-				return
-			}
 			label, ok = s.tokens.Lookup(token)
-			if ok {
-				// A valid token must not use up the budget of failed attempts.
-				s.unauth.Refund("probe")
+			// Only failures are limited: a flood of wrong tokens must not lock out the valid ones. A lookup
+			// costs one hash, less than writing the answer.
+			if !ok {
+				if allowed, _ := s.unauth.Allow("probe"); !allowed {
+					ri.reason = "unauthorized_flood"
+					writeRetry(w, http.StatusTooManyRequests, "rate_limited", time.Second)
+					return
+				}
 			}
 		}
 		if !ok {
@@ -205,7 +218,7 @@ func (s *Server) authorized(h http.HandlerFunc) http.HandlerFunc {
 			writeRetry(w, http.StatusTooManyRequests, "rate_limited", wait)
 			return
 		}
-		h(w, r)
+		h(w, r.WithContext(guard.WithClient(r.Context(), label)))
 	}
 }
 
@@ -261,7 +274,7 @@ func (s *Server) handleDepartures(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 30, map[string]any{"station": st, "departures": deps, "source": Source})
+	writeJSON(w, r, 30, map[string]any{"station": st, "departures": deps, "source": Source})
 }
 
 func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
@@ -272,7 +285,7 @@ func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err)
 			return
 		}
-		writeJSON(w, 30, map[string]any{"trip": trip, "stationStop": -1, "source": Source})
+		writeJSON(w, r, 30, map[string]any{"trip": trip, "stationStop": -1, "source": Source})
 		return
 	}
 	sq, err := stationQuery(r)
@@ -315,7 +328,7 @@ func (s *Server) handleTrip(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 30, map[string]any{"trip": res.Trip, "stationStop": res.StationStop, "source": Source})
+	writeJSON(w, r, 30, map[string]any{"trip": res.Trip, "stationStop": res.StationStop, "source": Source})
 }
 
 func (s *Server) handleStation(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +342,7 @@ func (s *Server) handleStation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, 86400, map[string]any{"station": st, "source": Source})
+	writeJSON(w, r, 86400, map[string]any{"station": st, "source": Source})
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +350,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	for name, st := range s.svc.CacheStats() {
 		caches[name] = map[string]uint64{"entries": st[0], "hits": st[1], "misses": st[2]}
 	}
-	writeJSON(w, 0, map[string]any{"upstream": s.svc.Guard().Status(), "caches": caches})
+	writeJSON(w, r, 0, map[string]any{"upstream": s.svc.Guard().Status(), "caches": caches})
 }
 
 // fail maps service errors to HTTP answers.
@@ -388,13 +401,20 @@ func sanitize(err error) string {
 	return msg
 }
 
-func writeJSON(w http.ResponseWriter, maxAge int, v any) {
+func writeJSON(w http.ResponseWriter, r *http.Request, maxAge int, v any) {
 	if maxAge > 0 {
 		w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(maxAge))
 	} else {
 		w.Header().Set("Cache-Control", "no-store")
 	}
-	writeJSONStatus(w, http.StatusOK, v)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	body, err := json.Marshal(v)
+	if err != nil { // cannot happen with the types used here
+		writeError(w, http.StatusInternalServerError, "internal")
+		return
+	}
+	writeBody(w, r, http.StatusOK, append(body, '\n'))
 }
 
 func writeJSONStatus(w http.ResponseWriter, status int, v any) {

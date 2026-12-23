@@ -97,6 +97,7 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 	// sees them.
 	st := store.New(cfg.MessageLease, cfg.SubscriptionTTL)
 	subs := subscription.NewManager(st, cfg.SubscriptionTTL, cfg.MaxSubscriptions)
+	subs.SetMaxPerOwner(cfg.MaxSubscriptionsPerToken)
 
 	var sources []source.Source
 	if cfg.AutobahnEnabled {
@@ -105,7 +106,10 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 			return nil, err
 		}
 		client := autobahn.NewClient(cfg.AutobahnURL, cfg.UserAgent, cfg.AutobahnRequestInterval)
-		sources = append(sources, autobahn.NewSource(client, cfg.AutobahnRoads, tz, logger))
+		as := autobahn.NewSource(client, cfg.AutobahnRoads, tz, logger)
+		as.SetMaxAge(cfg.SourceMaxAge)
+		as.SetParallel(cfg.AutobahnParallel)
+		sources = append(sources, as)
 	}
 	// DATEX II feeds come after the Autobahn API: on duplicates, the Autobahn message wins.
 	for _, f := range cfg.Datex2Feeds {
@@ -122,7 +126,7 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 	// Crowd-sourced congestion comes last: official messages win over crowd data.
 	if cfg.CrowdURL != "" {
 		cs, err := crowd.NewSource(crowd.Config{
-			URL: cfg.CrowdURL, Interval: cfg.CrowdInterval, Timeout: cfg.CrowdTimeout, UserAgent: cfg.UserAgent,
+			URL: cfg.CrowdURL, Token: cfg.CrowdToken, Interval: cfg.CrowdInterval, Timeout: cfg.CrowdTimeout, UserAgent: cfg.UserAgent,
 			Merge: crowd.MergeOptions{Tolerance: float64(cfg.CrowdMergeDistance), MaxLength: float64(cfg.CrowdMaxLength)},
 		})
 		if err != nil {
@@ -131,6 +135,7 @@ func build(cfg config.Config, logger *slog.Logger) (*app, error) {
 		sources = append(sources, cs)
 	}
 	runner := source.NewRunner(st, cfg.PollInterval, logger, sources...)
+	runner.SetMaxAge(cfg.SourceMaxAge)
 	if cfg.DedupEnabled {
 		spatial := float64(cfg.DedupSpatialDistance)
 		if spatial == 0 {

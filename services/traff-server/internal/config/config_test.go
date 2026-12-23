@@ -80,7 +80,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.Listen != DefaultListen || c.PollInterval != 5*time.Minute || !c.AutobahnEnabled || c.AutobahnURL != DefaultAutobahnURL ||
 		c.AutobahnRoads != nil || c.SubscriptionTTL != time.Hour || c.MessageLease != 30*time.Minute ||
-		c.MaxSubscriptions != DefaultMaxSubscriptions || c.MaxFilters != DefaultMaxFilters || c.LogLevel != slog.LevelInfo ||
+		c.MaxSubscriptions != DefaultMaxSubscriptions || c.MaxSubscriptionsPerToken != 5 || c.MaxFilters != DefaultMaxFilters || c.LogLevel != slog.LevelInfo ||
 		c.AutobahnRequestInterval != DefaultAutobahnRequestInterval || c.UserAgent != DefaultUserAgent {
 		t.Errorf("defaults = %+v", c)
 	}
@@ -88,23 +88,35 @@ func TestDefaults(t *testing.T) {
 
 func TestEnvironmentAndFlags(t *testing.T) {
 	e := env(map[string]string{
-		"TRAFF_LISTEN":                    ":9000",
-		"TRAFF_POLL_INTERVAL":             "2m",
-		"TRAFF_AUTOBAHN_ROADS":            "A1, A7 ,,A9",
-		"TRAFF_SUBSCRIPTION_TTL":          "3h",
-		"TRAFF_MAX_SUBSCRIPTIONS":         "5",
-		"TRAFF_AUTOBAHN_ENABLED":          "false",
-		"TRAFF_LOG_LEVEL":                 "debug",
-		"TRAFF_AUTOBAHN_REQUEST_INTERVAL": "1s",
+		"TRAFF_LISTEN":                      ":9000",
+		"TRAFF_POLL_INTERVAL":               "2m",
+		"TRAFF_AUTOBAHN_ROADS":              "A1, A7 ,,A9",
+		"TRAFF_SUBSCRIPTION_TTL":            "3h",
+		"TRAFF_MAX_SUBSCRIPTIONS":           "5",
+		"TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN": "2",
+		"TRAFF_AUTOBAHN_ENABLED":            "false",
+		"TRAFF_LOG_LEVEL":                   "debug",
+		"TRAFF_AUTOBAHN_REQUEST_INTERVAL":   "1s",
 	})
 	c, err := Parse([]string{"-listen", "127.0.0.1:8081", "-max-filters", "3"}, e, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Listen != "127.0.0.1:8081" || c.PollInterval != 2*time.Minute || strings.Join(c.AutobahnRoads, "|") != "A1|A7|A9" ||
-		c.SubscriptionTTL != 3*time.Hour || c.MaxSubscriptions != 5 || c.MaxFilters != 3 || c.AutobahnEnabled ||
+		c.SubscriptionTTL != 3*time.Hour || c.MaxSubscriptions != 5 || c.MaxSubscriptionsPerToken != 2 || c.MaxFilters != 3 || c.AutobahnEnabled ||
 		c.LogLevel != slog.LevelDebug || c.AutobahnRequestInterval != time.Second {
 		t.Errorf("config = %+v", c)
+	}
+}
+
+func TestSourceLimits(t *testing.T) {
+	c, err := Parse(nil, env(nil), io.Discard)
+	if err != nil || c.SourceMaxAge != time.Hour || c.AutobahnParallel != 3 {
+		t.Errorf("defaults: %v %v, %v", c.SourceMaxAge, c.AutobahnParallel, err)
+	}
+	c, err = Parse([]string{"-autobahn-parallel", "2"}, env(map[string]string{"TRAFF_SOURCE_MAX_AGE": "90m"}), io.Discard)
+	if err != nil || c.SourceMaxAge != 90*time.Minute || c.AutobahnParallel != 2 {
+		t.Errorf("%v %v, %v", c.SourceMaxAge, c.AutobahnParallel, err)
 	}
 }
 
@@ -119,6 +131,9 @@ func TestInvalidConfig(t *testing.T) {
 		{args: []string{"-poll-interval", "1s"}},
 		{args: []string{"-subscription-ttl", "10s"}},
 		{args: []string{"-message-lease", "5m"}},
+		{args: []string{"-source-max-age", "9m"}}, // less than two polls
+		{args: []string{"-autobahn-parallel", "0"}},
+		{env: map[string]string{"TRAFF_AUTOBAHN_PARALLEL": "9"}},
 		{args: []string{"-max-filters", "-1"}},
 		{args: []string{"-log-level", "loud"}},
 		{args: []string{"extra"}},
@@ -270,5 +285,20 @@ func TestCrowd(t *testing.T) {
 	// Without URL the crowd interval is not checked.
 	if _, err := Parse(nil, env(map[string]string{"TRAFF_CROWD_INTERVAL": "5s"}), io.Discard); err != nil {
 		t.Errorf("interval without URL: %v", err)
+	}
+}
+
+func TestCrowdToken(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte("abc\n"), 0o600)
+	c, err := Parse(nil, env(map[string]string{"TRAFF_CROWD_TOKEN_FILE": f}), io.Discard)
+	if err != nil || c.CrowdToken != "abc" {
+		t.Errorf("%q %v", c.CrowdToken, err)
+	}
+	os.WriteFile(f, []byte("two\nlines\n"), 0o600)
+	for _, bad := range []string{f, f + "-missing"} {
+		if _, err := Parse(nil, env(map[string]string{"TRAFF_CROWD_TOKEN_FILE": bad}), io.Discard); err == nil || strings.Contains(err.Error(), "lines") {
+			t.Errorf("%s: %v", bad, err)
+		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/config"
 	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/logging"
 	"github.com/WayneNani/better-maps/services/crowd-traffic/internal/relay"
 )
@@ -47,6 +48,7 @@ func run(ctx context.Context, args []string, env func(string) string, stderr io.
 	listen := fs.String("listen", or("RELAY_LISTEN", ":8090"), "listen address (env RELAY_LISTEN)")
 	gateway := fs.String("gateway", or("RELAY_GATEWAY", "http://127.0.0.1:8080"), "base URL of the crowd-traffic gateway (env RELAY_GATEWAY)")
 	perHour := fs.Float64("per-hour", def.Rate*3600, "requests per hour and client address")
+	secretFile := fs.String("secret-file", or("RELAY_SECRET_FILE", ""), "file with the secret shared with the gateway, sent in the header Relay-Secret; of several lines the first counts (env RELAY_SECRET_FILE)")
 	burst := fs.Int("burst", def.Burst, "burst per client address")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -57,6 +59,13 @@ func run(ctx context.Context, args []string, env func(string) string, stderr io.
 	cfg := def
 	cfg.GatewayURL, cfg.KeysURL = *gateway+"/gateway", *gateway+"/ohttp-keys"
 	cfg.Rate, cfg.Burst = *perHour/3600, *burst
+	if *secretFile != "" {
+		secrets, err := config.ReadSecrets(*secretFile)
+		if err != nil {
+			return fmt.Errorf("secret file: %w", err)
+		}
+		cfg.Secret = secrets[0]
+	}
 	r := relay.New(cfg)
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {

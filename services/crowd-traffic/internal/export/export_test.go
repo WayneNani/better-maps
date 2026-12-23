@@ -109,7 +109,8 @@ func TestJSON(t *testing.T) {
 	s := doc.Segments[0]
 	if s.ID != IDPrefix+"17/70420/43010/W-E/MOTORWAY" || s.Tile != [3]int{17, 70420, 43010} || s.Entry != "W" ||
 		s.Exit != "E" || s.State != "STATIONARY_TRAFFIC" || !s.Congested || s.TraffEvent != "CONGESTION_STATIONARY_TRAFFIC" ||
-		s.SpeedKmh != 6.4 || s.RefSource != "road_class_default" || s.Reports != 17 {
+		s.SpeedKmh != 6 || s.RefSource != "road_class_default" || s.Reports != 10 || s.Ratio != 0.1 ||
+		s.SlowShare != 0.9 || s.SlowShareSE != 0.1 {
 		t.Fatalf("segment = %+v", s)
 	}
 	if free := doc.Segments[5]; free.Congested || free.TraffEvent != "" || free.State != "FREE_FLOW" {
@@ -127,5 +128,14 @@ func TestJSON(t *testing.T) {
 	b, _ = JSON(p[:1], nil, aggregate.DefaultConfig(), now)
 	if !strings.Contains(string(b), `"ref_source": "observed"`) {
 		t.Fatalf("observed json: %s", b)
+	}
+}
+
+func TestCoarseCount(t *testing.T) {
+	for _, c := range [][3]int{{10, 10, 10}, {19, 10, 10}, {20, 10, 20}, {49, 10, 20}, {50, 10, 50}, {99, 10, 50},
+		{100, 10, 100}, {1999, 10, 1000}, {7, 5, 5}, {14, 12, 12}, {25, 12, 20}} {
+		if got := coarseCount(c[0], c[1]); got != c[2] {
+			t.Errorf("%d reports, k = %d: %d, want %d", c[0], c[1], got, c[2])
+		}
 	}
 }

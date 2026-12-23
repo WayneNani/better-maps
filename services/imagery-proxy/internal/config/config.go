@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/server"
+	"github.com/WayneNani/better-maps/services/imagery-proxy/internal/upstream"
 )
 
 // Config holds all settings.
 type Config struct {
 	Listen        string
 	UpstreamURL   string
-	UpstreamLayer string
 	UpstreamGrid  string
 	TokensFile    string
 	SourcesFile   string
@@ -37,7 +37,6 @@ type Config struct {
 const (
 	DefaultListen       = ":8080"
 	DefaultUpstreamURL  = "http://127.0.0.1:8081"
-	DefaultLayer        = "aerial"
 	DefaultGrid         = "webmercator"
 	DefaultCacheMaxMB   = 1024
 	DefaultCacheMaxAge  = 30 * 24 * time.Hour
@@ -86,7 +85,8 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.SetOutput(out)
 	fs.StringVar(&c.Listen, "listen", str("IMAGERY_LISTEN", DefaultListen), "listen address (env IMAGERY_LISTEN)")
 	fs.StringVar(&c.UpstreamURL, "upstream-url", str("IMAGERY_UPSTREAM_URL", DefaultUpstreamURL), "base URL of MapProxy (env IMAGERY_UPSTREAM_URL)")
-	fs.StringVar(&c.UpstreamLayer, "upstream-layer", str("IMAGERY_UPSTREAM_LAYER", DefaultLayer), "MapProxy layer (env IMAGERY_UPSTREAM_LAYER)")
+	fs.StringVar(&c.Server.Layer, "upstream-layer", str("IMAGERY_UPSTREAM_LAYER", d.Layer), "MapProxy layer with all sources (env IMAGERY_UPSTREAM_LAYER)")
+	fs.StringVar(&c.Server.CoveredLayer, "upstream-covered-layer", str("IMAGERY_UPSTREAM_COVERED_LAYER", d.CoveredLayer), "MapProxy layer without the background, for tiles that the state orthophotos cover completely (env IMAGERY_UPSTREAM_COVERED_LAYER)")
 	fs.StringVar(&c.UpstreamGrid, "upstream-grid", str("IMAGERY_UPSTREAM_GRID", DefaultGrid), "MapProxy grid, WebMercator with origin top left (env IMAGERY_UPSTREAM_GRID)")
 	fs.DurationVar(&c.Server.UpstreamTimeout, "upstream-timeout", dur("IMAGERY_UPSTREAM_TIMEOUT", d.UpstreamTimeout), "timeout of one tile rendering (env IMAGERY_UPSTREAM_TIMEOUT)")
 	fs.StringVar(&c.TokensFile, "tokens-file", str("IMAGERY_TOKENS_FILE", ""), "file with the token hashes of the devices (env IMAGERY_TOKENS_FILE)")
@@ -99,6 +99,7 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.Float64Var(&c.Server.RatePerMinute, "rate-per-minute", num("IMAGERY_RATE_PER_MINUTE", d.RatePerMinute), "tiles per minute and device on average, 0 = unlimited (env IMAGERY_RATE_PER_MINUTE)")
 	burst := fs.Int("rate-burst", int(num("IMAGERY_RATE_BURST", float64(d.RateBurst))), "tiles per device at once (env IMAGERY_RATE_BURST)")
 	concurrent := fs.Int("max-concurrent", int(num("IMAGERY_MAX_CONCURRENT", float64(d.MaxConcurrent))), "concurrent renderings in MapProxy (env IMAGERY_MAX_CONCURRENT)")
+	perSource := fs.Int("max-per-source", int(num("IMAGERY_MAX_PER_SOURCE", float64(d.MaxPerSource))), "concurrent renderings that need the same source (env IMAGERY_MAX_PER_SOURCE)")
 	level := fs.String("log-level", str("IMAGERY_LOG_LEVEL", "info"), "log level: debug, info, warn, error (env IMAGERY_LOG_LEVEL)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -110,6 +111,8 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	srv := d
 	srv.RatePerMinute = c.Server.RatePerMinute
 	srv.UpstreamTimeout = c.Server.UpstreamTimeout
+	srv.Layer, srv.CoveredLayer = c.Server.Layer, c.Server.CoveredLayer
+	srv.MaxPerSource = *perSource
 	srv.MaxZoom = *maxZoom
 	srv.RateBurst = *burst
 	srv.MaxConcurrent = *concurrent
@@ -130,6 +133,12 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	}
 	if srv.MaxConcurrent < 1 || srv.MaxConcurrent > 64 {
 		errs = append(errs, errors.New("max-concurrent must be 1..64"))
+	}
+	if srv.MaxPerSource < 1 {
+		errs = append(errs, errors.New("max-per-source must be at least 1"))
+	}
+	if !upstream.ValidName(srv.Layer) || !upstream.ValidName(srv.CoveredLayer) {
+		errs = append(errs, errors.New("invalid upstream-layer or upstream-covered-layer"))
 	}
 	if srv.UpstreamTimeout <= 0 {
 		errs = append(errs, errors.New("upstream-timeout must be positive"))

@@ -5,7 +5,8 @@
 #
 # The directory is a copy of <region>/data from the other machine. It must come from the same OSRM version
 # ($OSRM_VERSION) and region; import-stats.txt in it says which. The directory is moved into place (copied first when
-# it is on another file system) and is gone afterwards. A failed check leaves the served data untouched.
+# it is on another file system) and is gone afterwards. A failed check leaves the served data untouched; if the server
+# computes no route with the new data, the old data comes back (the new data is then in <region>/data.failed).
 #
 # Usage: OSRM_EXTRACT=europe/germany scripts/install-data.sh <dir>
 # Example (workstation -> server):
@@ -32,6 +33,7 @@ flock -n 9 || die "an update is running"
 
 next="$OSRM_REGION_DIR/data.next"
 rm -rf "$next"
+guard_signals
 if [[ "$(stat -c %d "$src")" == "$(stat -c %d "$OSRM_REGION_DIR")" ]]; then
   mv "$src" "$next"
 else

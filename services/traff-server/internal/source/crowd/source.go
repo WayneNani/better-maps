@@ -48,7 +48,9 @@ type Config struct {
 	// Timeout limits one download (DefaultTimeout if zero).
 	Timeout   time.Duration
 	UserAgent string
-	Merge     MergeOptions
+	// Token is sent as Bearer token, if set (CROWD_EXPORT_TOKEN_FILE of the crowd-traffic server).
+	Token string
+	Merge MergeOptions
 	// Client is the HTTP client (http.DefaultClient if nil).
 	Client *http.Client
 }
@@ -141,6 +143,9 @@ func (s *Source) download(ctx context.Context) (*Document, error) {
 	req.Header.Set("Accept", "application/json")
 	if s.cfg.UserAgent != "" {
 		req.Header.Set("User-Agent", s.cfg.UserAgent)
+	}
+	if s.cfg.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+s.cfg.Token)
 	}
 	resp, err := s.cfg.Client.Do(req)
 	if err != nil {

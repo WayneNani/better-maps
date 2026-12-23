@@ -3,8 +3,8 @@
 # filter (osmium tags-filter + merge + export) and import (indoor-import).
 #
 # The import writes into $INDOOR_CACHE/data.next. Only when it succeeds is data.next swapped in for data; a running
-# gateway is restarted with the new data. A failed import leaves the served data untouched. After a successful
-# import the extracts are deleted (INDOOR_KEEP_PBF=1 keeps them; the weekly update downloads them anew anyway,
+# gateway is restarted with the new data and has to serve venues, otherwise the old data comes back. A failed or
+# interrupted import leaves the old data in place. After a successful import the extracts are deleted (INDOOR_KEEP_PBF=1 keeps them; the weekly update downloads them anew anyway,
 # because Geofabrik publishes a new extract every day).
 #
 # Usage: INDOOR_REGIONS="europe/germany/hessen europe/germany/nordrhein-westfalen" scripts/import.sh [--build]
@@ -31,7 +31,68 @@ if [[ "${1:-}" == --build ]] || ! podman_cmd image exists "$GATEWAY_IMAGE"; then
   build_gateway
 fi
 
-work="$INDOOR_CACHE/work" next="$INDOOR_CACHE/data.next"
+work="$INDOOR_CACHE/work" next="$INDOOR_CACHE/data.next" prev="$INDOOR_CACHE/data.prev" failed="$INDOOR_CACHE/data.failed"
+
+restart_gateway() {
+  if [[ -n "${INDOOR_RESTART_CMD:-}" ]]; then
+    log "restarting the gateway: $INDOOR_RESTART_CMD"
+    bash -c "$INDOOR_RESTART_CMD"
+  elif $was_running; then
+    log "restarting the gateway"
+    "$INDOOR_DIR/scripts/run.sh"
+  fi
+}
+
+# However the script ends, also by a signal: complete data is in place, and the gateway serves it.
+swapping=false was_running=false
+on_exit() {
+  local rc=$? c
+  trap - EXIT
+  trap '' HUP INT TERM
+  set +e
+  if (( rc != 0 )); then
+    for c in filter import; do podman_cmd rm -f -i "bettermaps-indoor-$c" >/dev/null 2>&1; done
+    for c in $(jobs -p); do kill "$c" 2>/dev/null; done
+  fi
+  if $swapping && [[ -d "$prev" ]]; then
+    log "going back to the old data; the new data stays in data.failed until the next import"
+    if [[ -d "$INDOOR_DATA_DIR" ]]; then mv "$INDOOR_DATA_DIR" "$failed"; fi
+    mv "$prev" "$INDOOR_DATA_DIR"
+    restart_gateway || log "restart failed"
+  fi
+  rm -rf "$work" "$next"
+  exit "$rc"
+}
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap on_exit EXIT
+
+import_step() { # <compose service>, output to the log as well
+  compose --profile import run -T --rm --name "bettermaps-indoor-$1" "$1" 2>&1 | tee -a "$logfile" >&2
+}
+# In the background, so that a signal is handled at once and not only when the container has finished.
+run_step() {
+  import_step "$1" &
+  wait "$!"
+}
+
+# Whether the gateway serves the new venues. 0: yes, 1: no, 2: nothing there that could tell.
+verify_gateway() {
+  local code start=$SECONDS
+  [[ -n "$INDOOR_VERIFY_URL" ]] || return 2
+  while :; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$INDOOR_VERIFY_URL" || true)"
+    case "$code" in
+      200) return 0 ;;
+      503) return 1 ;;   # the gateway loads the data before it answers
+      404) return 2 ;;
+    esac
+    if (( SECONDS - start >= INDOOR_VERIFY_TIMEOUT )); then return 2; fi
+    sleep 2 & wait "$!"
+  done
+}
+
 rm -rf "$work" "$next"
 mkdir -p "$work" "$next"
 logfile="$INDOOR_CACHE/import.log"
@@ -39,10 +100,8 @@ logfile="$INDOOR_CACHE/import.log"
 
 log "filter $(region_names) (limits: $INDOOR_IMPORT_MEMORY RAM, $INDOOR_IMPORT_CPUS CPUs) ..."
 start=$SECONDS
-set +e
-compose --profile import run -T --rm --name bettermaps-indoor-filter filter 2>&1 | tee -a "$logfile" >&2
-rc=${PIPESTATUS[0]}
-set -e
+rc=0
+run_step filter || rc=$?
 filter_stats="$(grep -a 'filter-stats:' "$logfile" | tail -1 || true)"
 if [[ $rc -ne 0 || -z "$filter_stats" || ! -s "$work/indoor.geojsonseq" ]]; then
   rm -rf "$work" "$next"
@@ -51,10 +110,8 @@ fi
 log "filtered in $((SECONDS - start)) s: ${filter_stats#*filter-stats: }"
 
 log "building venues ..."
-set +e
-compose --profile import run -T --rm --name bettermaps-indoor-import import 2>&1 | tee -a "$logfile" >&2
-rc=${PIPESTATUS[0]}
-set -e
+rc=0
+run_step import || rc=$?
 if [[ $rc -ne 0 || ! -s "$next/index.json" ]]; then
   rm -rf "$work" "$next"
   die "import failed (exit $rc), log: $logfile; current data left unchanged"
@@ -77,21 +134,22 @@ sed -n '1,12p' "$INDOOR_CACHE/import-stats.txt" >&2
 # Swap in the new data; restart the gateway only if it is running. A gateway managed elsewhere (e.g. a
 # systemd/Quadlet unit that mounts data/) is restarted with INDOOR_RESTART_CMD instead: a bind mount of data/ keeps
 # pointing at the old directory after the swap.
-was_running=false
 if [[ -z "${INDOOR_RESTART_CMD:-}" && -n "$(podman_cmd ps -q --filter name=bettermaps-indoor_gateway)" ]]; then
   was_running=true
 fi
-rm -rf "$INDOOR_CACHE/data.prev"
-[[ -d "$INDOOR_DATA_DIR" ]] && mv "$INDOOR_DATA_DIR" "$INDOOR_CACHE/data.prev"
+rm -rf "$prev" "$failed"
+swapping=true
+if [[ -d "$INDOOR_DATA_DIR" ]]; then mv "$INDOOR_DATA_DIR" "$prev"; fi
 mv "$next" "$INDOOR_DATA_DIR"
-if [[ -n "${INDOOR_RESTART_CMD:-}" ]]; then
-  log "restarting the gateway with the new data: $INDOOR_RESTART_CMD"
-  bash -c "$INDOOR_RESTART_CMD" || die "INDOOR_RESTART_CMD failed (new data is in place)"
-elif $was_running; then
-  log "restarting the gateway with the new data"
-  "$INDOOR_DIR/scripts/run.sh"
+restart_gateway || die "restart with the new data failed"
+if [[ -n "${INDOOR_RESTART_CMD:-}" ]] || $was_running; then
+  rc=0
+  verify_gateway || rc=$?
+  (( rc != 1 )) || die "the gateway serves no venues with the new data"
+  (( rc == 0 )) || log "WARNING: new data not checked, no answer from the gateway ($INDOOR_VERIFY_URL)"
 fi
-rm -rf "$INDOOR_CACHE/data.prev" "$work"
+swapping=false
+rm -rf "$prev" "$work"
 
 if [[ "$INDOOR_KEEP_PBF" != 1 ]]; then
   for f in "${inputs[@]}"; do rm -f "$f" "$f.etag"; done

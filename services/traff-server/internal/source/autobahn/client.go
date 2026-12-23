@@ -18,16 +18,20 @@ const DefaultBaseURL = "https://verkehr.autobahn.de/o/autobahn"
 // maxBody limits the size of a single API response.
 const maxBody = 32 << 20
 
-// Client is a polite HTTP client for the Autobahn API. Requests are serialized and spaced by at
-// least MinInterval; responses are revalidated with If-None-Match / If-Modified-Since.
+// requestTimeout limits one request. The API normally answers within a second.
+const requestTimeout = 20 * time.Second
+
+// Client is a polite HTTP client for the Autobahn API. The starts of two requests are at least
+// MinInterval apart, however many are under way; responses are revalidated with If-None-Match /
+// If-Modified-Since.
 type Client struct {
 	BaseURL     string
 	HTTP        *http.Client
 	UserAgent   string
 	MinInterval time.Duration
 
-	mu    sync.Mutex // serializes requests
-	last  time.Time
+	mu    sync.Mutex
+	last  time.Time // start of the latest request (may lie in the future: a reserved start)
 	cache map[string]cached
 }
 
@@ -40,7 +44,7 @@ type cached struct {
 func NewClient(baseURL, userAgent string, minInterval time.Duration) *Client {
 	return &Client{
 		BaseURL:     strings.TrimRight(baseURL, "/"),
-		HTTP:        &http.Client{Timeout: 30 * time.Second},
+		HTTP:        &http.Client{Timeout: requestTimeout},
 		UserAgent:   userAgent,
 		MinInterval: minInterval,
 		cache:       map[string]cached{},
@@ -55,13 +59,19 @@ type HTTPError struct {
 
 func (e *HTTPError) Error() string { return fmt.Sprintf("autobahn: GET %s: HTTP %d", e.Path, e.Status) }
 
+// wait reserves the next start and sleeps until then.
 func (c *Client) wait(ctx context.Context) error {
-	if c.MinInterval <= 0 || c.last.IsZero() {
-		return nil
+	now := time.Now()
+	c.mu.Lock()
+	start := now
+	if next := c.last.Add(c.MinInterval); c.MinInterval > 0 && !c.last.IsZero() && next.After(now) {
+		start = next
 	}
-	d := time.Until(c.last.Add(c.MinInterval))
+	c.last = start
+	c.mu.Unlock()
+	d := start.Sub(now)
 	if d <= 0 {
-		return nil
+		return ctx.Err()
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -75,13 +85,9 @@ func (c *Client) wait(ctx context.Context) error {
 
 // get fetches path (relative to BaseURL). A 304 answer returns the cached body.
 func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.wait(ctx); err != nil {
 		return nil, err
 	}
-	defer func() { c.last = time.Now() }()
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -90,7 +96,9 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
+	c.mu.Lock()
 	prev, hasPrev := c.cache[path]
+	c.mu.Unlock()
 	if hasPrev {
 		if prev.etag != "" {
 			req.Header.Set("If-None-Match", prev.etag)
@@ -117,6 +125,8 @@ func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
 		return nil, fmt.Errorf("autobahn: GET %s: %w", path, err)
 	}
 	etag, lm := resp.Header.Get("ETag"), resp.Header.Get("Last-Modified")
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if etag != "" || lm != "" {
 		c.cache[path] = cached{etag: etag, lastModified: lm, body: body}
 	} else {

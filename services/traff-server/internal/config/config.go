@@ -18,23 +18,28 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/WayneNani/better-maps/services/traff-server/internal/source"
+	"github.com/WayneNani/better-maps/services/traff-server/internal/source/autobahn"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/source/crowd"
 )
 
 // Config holds all settings.
 type Config struct {
-	Listen                  string
-	PollInterval            time.Duration
-	AutobahnEnabled         bool
-	AutobahnURL             string
-	AutobahnRoads           []string
-	AutobahnRequestInterval time.Duration
-	UserAgent               string
-	SubscriptionTTL         time.Duration
-	MessageLease            time.Duration
-	MaxSubscriptions        int
-	MaxFilters              int
-	LogLevel                slog.Level
+	Listen                   string
+	PollInterval             time.Duration
+	AutobahnEnabled          bool
+	AutobahnURL              string
+	AutobahnRoads            []string
+	AutobahnRequestInterval  time.Duration
+	AutobahnParallel         int
+	SourceMaxAge             time.Duration
+	UserAgent                string
+	SubscriptionTTL          time.Duration
+	MessageLease             time.Duration
+	MaxSubscriptions         int
+	MaxSubscriptionsPerToken int
+	MaxFilters               int
+	LogLevel                 slog.Level
 
 	// Access control: a file of token hashes (see internal/auth), or explicitly none.
 	TokensFile     string
@@ -56,6 +61,7 @@ type Config struct {
 
 	// Crowd-sourced congestion from services/crowd-traffic (empty URL = disabled).
 	CrowdURL           string
+	CrowdToken         string // Bearer token for its export, empty = none
 	CrowdInterval      time.Duration
 	CrowdTimeout       time.Duration
 	CrowdMergeDistance int // metres, 0 = one message per tile
@@ -75,20 +81,23 @@ type Datex2Feed struct {
 
 // Defaults.
 const (
-	DefaultListen                  = ":8080"
-	DefaultPollInterval            = 5 * time.Minute
-	DefaultAutobahnURL             = "https://verkehr.autobahn.de/o/autobahn"
-	DefaultAutobahnRequestInterval = 250 * time.Millisecond
-	DefaultUserAgent               = "better-maps-traff-server/0.1 (+https://github.com/WayneNani/better-maps)"
-	DefaultSubscriptionTTL         = time.Hour
-	DefaultMessageLease            = 30 * time.Minute
-	DefaultMaxSubscriptions        = 10000
-	DefaultMaxFilters              = 128
-	DefaultDatex2Horizon           = 7 * 24 * time.Hour
-	DefaultDatex2Timeout           = time.Minute
-	DefaultDedupDistance           = 500
-	DefaultDedupSpatialDistance    = 250
-	DefaultReloadTokens            = 30 * time.Second
+	DefaultListen                   = ":8080"
+	DefaultPollInterval             = 5 * time.Minute
+	DefaultAutobahnURL              = "https://verkehr.autobahn.de/o/autobahn"
+	DefaultAutobahnRequestInterval  = 250 * time.Millisecond
+	DefaultAutobahnParallel         = autobahn.DefaultParallel
+	DefaultSourceMaxAge             = source.DefaultMaxAge
+	DefaultUserAgent                = "better-maps-traff-server/0.1 (+https://github.com/WayneNani/better-maps)"
+	DefaultSubscriptionTTL          = time.Hour
+	DefaultMessageLease             = 30 * time.Minute
+	DefaultMaxSubscriptions         = 10000
+	DefaultMaxSubscriptionsPerToken = 5
+	DefaultMaxFilters               = 128
+	DefaultDatex2Horizon            = 7 * 24 * time.Hour
+	DefaultDatex2Timeout            = time.Minute
+	DefaultDedupDistance            = 500
+	DefaultDedupSpatialDistance     = 250
+	DefaultReloadTokens             = 30 * time.Second
 	// The app polls every 5 minutes and changes its subscription when the set of maps around the
 	// view, the position or the route changes; a few requests per minute at most.
 	DefaultRatePerMinute = 60
@@ -164,11 +173,14 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.BoolVar(&c.AutobahnEnabled, "autobahn", boolEnv("TRAFF_AUTOBAHN_ENABLED", true), "enable the Autobahn API source (env TRAFF_AUTOBAHN_ENABLED)")
 	fs.StringVar(&c.AutobahnURL, "autobahn-url", envString(env, "TRAFF_AUTOBAHN_URL", DefaultAutobahnURL), "base URL of the Autobahn API (env TRAFF_AUTOBAHN_URL)")
 	roads := fs.String("autobahn-roads", envString(env, "TRAFF_AUTOBAHN_ROADS", ""), "comma-separated road IDs, empty = all (env TRAFF_AUTOBAHN_ROADS)")
-	fs.DurationVar(&c.AutobahnRequestInterval, "autobahn-request-interval", durEnv("TRAFF_AUTOBAHN_REQUEST_INTERVAL", DefaultAutobahnRequestInterval), "minimum pause between two Autobahn API requests (env TRAFF_AUTOBAHN_REQUEST_INTERVAL)")
+	fs.DurationVar(&c.AutobahnRequestInterval, "autobahn-request-interval", durEnv("TRAFF_AUTOBAHN_REQUEST_INTERVAL", DefaultAutobahnRequestInterval), "minimum time between the starts of two Autobahn API requests (env TRAFF_AUTOBAHN_REQUEST_INTERVAL)")
+	fs.IntVar(&c.AutobahnParallel, "autobahn-parallel", intEnv("TRAFF_AUTOBAHN_PARALLEL", DefaultAutobahnParallel), "Autobahn API requests under way at the same time, 1..8 (env TRAFF_AUTOBAHN_PARALLEL)")
+	fs.DurationVar(&c.SourceMaxAge, "source-max-age", durEnv("TRAFF_SOURCE_MAX_AGE", DefaultSourceMaxAge), "drop the data of a failing source (Autobahn: per road and service) after this time (env TRAFF_SOURCE_MAX_AGE)")
 	fs.StringVar(&c.UserAgent, "user-agent", envString(env, "TRAFF_USER_AGENT", DefaultUserAgent), "User-Agent for upstream requests (env TRAFF_USER_AGENT)")
 	fs.DurationVar(&c.SubscriptionTTL, "subscription-ttl", durEnv("TRAFF_SUBSCRIPTION_TTL", DefaultSubscriptionTTL), "subscriptions expire after this time without requests (env TRAFF_SUBSCRIPTION_TTL)")
 	fs.DurationVar(&c.MessageLease, "message-lease", durEnv("TRAFF_MESSAGE_LEASE", DefaultMessageLease), "expiration_time granted to messages, renewed while the source reports them (env TRAFF_MESSAGE_LEASE)")
 	fs.IntVar(&c.MaxSubscriptions, "max-subscriptions", intEnv("TRAFF_MAX_SUBSCRIPTIONS", DefaultMaxSubscriptions), "maximum number of concurrent subscriptions (env TRAFF_MAX_SUBSCRIPTIONS)")
+	fs.IntVar(&c.MaxSubscriptionsPerToken, "max-subscriptions-per-token", intEnv("TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN", DefaultMaxSubscriptionsPerToken), "maximum number of subscriptions per device token, a new one replaces the one idle for the longest time, 0 = unlimited (env TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN)")
 	fs.IntVar(&c.MaxFilters, "max-filters", intEnv("TRAFF_MAX_FILTERS", DefaultMaxFilters), "maximum number of filter items per request (env TRAFF_MAX_FILTERS)")
 	fs.StringVar(&c.TokensFile, "tokens-file", envString(env, "TRAFF_TOKENS_FILE", ""), "file with the token hashes of the devices (env TRAFF_TOKENS_FILE)")
 	fs.DurationVar(&c.ReloadTokens, "reload-tokens", durEnv("TRAFF_RELOAD_TOKENS", DefaultReloadTokens), "check the token file for changes this often, 0 = only on SIGHUP (env TRAFF_RELOAD_TOKENS)")
@@ -186,6 +198,7 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.IntVar(&c.DedupDistance, "dedup-distance", intEnv("TRAFF_DEDUP_DISTANCE", DefaultDedupDistance), "maximum distance in metres between duplicates (env TRAFF_DEDUP_DISTANCE)")
 	fs.IntVar(&c.DedupSpatialDistance, "dedup-spatial-distance", intEnv("TRAFF_DEDUP_SPATIAL_DISTANCE", DefaultDedupSpatialDistance), "maximum distance in metres for congestion duplicates without road reference, 0 = disabled (env TRAFF_DEDUP_SPATIAL_DISTANCE)")
 	fs.StringVar(&c.CrowdURL, "crowd-url", envString(env, "TRAFF_CROWD_URL", ""), "base URL of the crowd-traffic server, empty = disabled (env TRAFF_CROWD_URL)")
+	crowdTokenFile := fs.String("crowd-token-file", envString(env, "TRAFF_CROWD_TOKEN_FILE", ""), "file with the Bearer token for the export of the crowd-traffic server (env TRAFF_CROWD_TOKEN_FILE)")
 	fs.DurationVar(&c.CrowdInterval, "crowd-interval", durEnv("TRAFF_CROWD_INTERVAL", crowd.DefaultInterval), "interval for fetching the crowd source (env TRAFF_CROWD_INTERVAL)")
 	fs.DurationVar(&c.CrowdTimeout, "crowd-timeout", durEnv("TRAFF_CROWD_TIMEOUT", crowd.DefaultTimeout), "timeout for downloading the crowd export (env TRAFF_CROWD_TIMEOUT)")
 	fs.IntVar(&c.CrowdMergeDistance, "crowd-merge-distance", intEnv("TRAFF_CROWD_MERGE_DISTANCE", crowd.DefaultMergeDistance), "maximum gap in metres between adjacent congested tiles that are merged, 0 = no merging (env TRAFF_CROWD_MERGE_DISTANCE)")
@@ -214,7 +227,13 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	if c.MessageLease < c.PollInterval*2 {
 		errs = append(errs, errors.New("message lease must be at least twice the poll interval"))
 	}
-	if c.AutobahnRequestInterval < 0 || c.MaxSubscriptions < 0 || c.MaxFilters < 0 || c.Datex2Interval < 0 ||
+	if c.SourceMaxAge < c.PollInterval*2 {
+		errs = append(errs, errors.New("source max age must be at least twice the poll interval"))
+	}
+	if c.AutobahnParallel < 1 || c.AutobahnParallel > 8 {
+		errs = append(errs, errors.New("autobahn parallel must be 1..8"))
+	}
+	if c.AutobahnRequestInterval < 0 || c.MaxSubscriptions < 0 || c.MaxSubscriptionsPerToken < 0 || c.MaxFilters < 0 || c.Datex2Interval < 0 ||
 		c.Datex2Horizon < 0 || c.Datex2Timeout <= 0 || c.DedupDistance <= 0 || c.DedupSpatialDistance < 0 ||
 		c.CrowdTimeout <= 0 || c.CrowdMergeDistance < 0 || c.CrowdMaxLength < 0 {
 		errs = append(errs, errors.New("negative limits are not allowed"))
@@ -230,6 +249,13 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	}
 	if c.ReloadTokens < 0 {
 		errs = append(errs, errors.New("reload-tokens must be >= 0"))
+	}
+	if *crowdTokenFile != "" {
+		data, err := os.ReadFile(*crowdTokenFile)
+		c.CrowdToken = strings.TrimSpace(string(data))
+		if err != nil || c.CrowdToken == "" || strings.ContainsAny(c.CrowdToken, " \t\r\n") {
+			errs = append(errs, fmt.Errorf("crowd token file %s: unreadable, empty or more than one token", *crowdTokenFile))
+		}
 	}
 	if c.CrowdURL != "" {
 		if _, err := crowd.ExportURL(c.CrowdURL); err != nil {

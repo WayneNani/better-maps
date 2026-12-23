@@ -1,5 +1,6 @@
 # Shared settings for the imagery-proxy scripts. Source this file, do not run it.
 # All values can be overridden through the environment.
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this file
 
 IMAGERY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -20,6 +21,8 @@ export IMAGERY_RATE_PER_MINUTE="${IMAGERY_RATE_PER_MINUTE:-600}"
 export IMAGERY_RATE_BURST="${IMAGERY_RATE_BURST:-300}"
 # Concurrent tile renderings; MapProxy additionally limits the requests per state server (mapproxy.yaml).
 export IMAGERY_MAX_CONCURRENT="${IMAGERY_MAX_CONCURRENT:-12}"
+# Of these, at most this many that need the same source.
+export IMAGERY_MAX_PER_SOURCE="${IMAGERY_MAX_PER_SOURCE:-6}"
 export IMAGERY_LOG_LEVEL="${IMAGERY_LOG_LEVEL:-info}"
 export MAPPROXY_MEMORY="${MAPPROXY_MEMORY:-768m}"
 
@@ -45,6 +48,7 @@ compose() {
                   "IMAGERY_PORT=$IMAGERY_PORT" "IMAGERY_BIND=$IMAGERY_BIND" "IMAGERY_TOKENS_FILE=$IMAGERY_TOKENS_FILE"
                   "IMAGERY_MAX_ZOOM=$IMAGERY_MAX_ZOOM" "IMAGERY_RATE_PER_MINUTE=$IMAGERY_RATE_PER_MINUTE"
                   "IMAGERY_RATE_BURST=$IMAGERY_RATE_BURST" "IMAGERY_MAX_CONCURRENT=$IMAGERY_MAX_CONCURRENT"
+                  "IMAGERY_MAX_PER_SOURCE=$IMAGERY_MAX_PER_SOURCE"
                   "IMAGERY_LOG_LEVEL=$IMAGERY_LOG_LEVEL" "MAPPROXY_MEMORY=$MAPPROXY_MEMORY")
   local tool
   if ! command -v podman-compose >/dev/null 2>&1 && command -v distrobox-host-exec >/dev/null 2>&1; then

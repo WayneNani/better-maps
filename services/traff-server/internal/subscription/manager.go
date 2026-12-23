@@ -24,6 +24,7 @@ var (
 )
 
 type subscription struct {
+	owner        string // immutable
 	mu           sync.Mutex
 	filters      traff.FilterList
 	sent         map[string]uint64 // message ID -> version delivered
@@ -39,7 +40,9 @@ type Manager struct {
 	store *store.Store
 	ttl   time.Duration
 	max   int
-	newID func() (string, error)
+	// maxPerOwner limits the subscriptions of one device (0 = unlimited).
+	maxPerOwner int
+	newID       func() (string, error)
 }
 
 // NewManager creates a manager. ttl is the inactivity timeout, max the maximum number of
@@ -47,6 +50,10 @@ type Manager struct {
 func NewManager(st *store.Store, ttl time.Duration, max int) *Manager {
 	return &Manager{subs: map[string]*subscription{}, store: st, ttl: ttl, max: max, newID: RandomID}
 }
+
+// SetMaxPerOwner limits the subscriptions of one owner (0 = unlimited): a new one replaces the one that was not used
+// for the longest time. A device needs one; more are left over when the app was killed before it could unsubscribe.
+func (m *Manager) SetMaxPerOwner(n int) { m.maxPerOwner = n }
 
 // SetIDGenerator replaces the ID generator (used by tests to get deterministic IDs).
 func (m *Manager) SetIDGenerator(f func() (string, error)) { m.newID = f }
@@ -88,8 +95,14 @@ func (m *Manager) lookup(id string, now time.Time) (*subscription, error) {
 // Subscribe creates a subscription and returns its ID together with the complete feed of
 // matching messages.
 func (m *Manager) Subscribe(filters traff.FilterList, now time.Time) (string, []traff.Message, error) {
-	s := &subscription{filters: filters, sent: map[string]uint64{}, dirty: true, lastActivity: now}
+	return m.SubscribeFor("", filters, now)
+}
+
+// SubscribeFor is Subscribe for an owner (a device), whose subscriptions are limited, see SetMaxPerOwner.
+func (m *Manager) SubscribeFor(owner string, filters traff.FilterList, now time.Time) (string, []traff.Message, error) {
+	s := &subscription{owner: owner, filters: filters, sent: map[string]uint64{}, dirty: true, lastActivity: now}
 	m.mu.Lock()
+	m.makeRoom(owner)
 	if m.max > 0 && len(m.subs) >= m.max {
 		m.mu.Unlock()
 		return "", nil, ErrRejected
@@ -110,6 +123,29 @@ func (m *Manager) Subscribe(filters traff.FilterList, now time.Time) (string, []
 	m.mu.Unlock()
 	defer s.mu.Unlock()
 	return id, m.delta(s), nil
+}
+
+// makeRoom drops the least recently used subscriptions of owner until one more fits. The caller must hold m.mu.
+func (m *Manager) makeRoom(owner string) {
+	if m.maxPerOwner <= 0 || owner == "" {
+		return
+	}
+	type idle struct {
+		id   string
+		last time.Time
+	}
+	var own []idle
+	for id, s := range m.subs {
+		if s.owner == owner {
+			s.mu.Lock()
+			own = append(own, idle{id, s.lastActivity})
+			s.mu.Unlock()
+		}
+	}
+	sort.Slice(own, func(i, j int) bool { return own[i].last.Before(own[j].last) })
+	for i := 0; i <= len(own)-m.maxPerOwner; i++ {
+		delete(m.subs, own[i].id)
+	}
 }
 
 // Change replaces the filter list of a subscription. The returned feed contains all messages

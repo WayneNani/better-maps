@@ -80,16 +80,20 @@ fi
 
 MASTER=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 log "Starte Gateway auf :$PORT (Fenster ${WINDOW}s, k = 10) und Relay auf :$RPORT"
-CROWD_OHTTP_MASTER_KEY="$MASTER" "$WORK/crowd-traffic" -listen "127.0.0.1:$PORT" -window "${WINDOW}s" -grace "${GRACE}s" \
+(umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$WORK/relay-secret")
+CROWD_OHTTP_MASTER_KEY="$MASTER" CROWD_RELAY_SECRET_FILE="$WORK/relay-secret" "$WORK/crowd-traffic" -listen "127.0.0.1:$PORT" -window "${WINDOW}s" -grace "${GRACE}s" \
   -tick 1s -rate-burst 5000 -summary-interval 0 >"$WORK/gateway.log" 2>&1 &
 pids+=($!)
-"$WORK/ohttp-relay" -listen "127.0.0.1:$RPORT" -gateway "$URL" -per-hour 100000 -burst 100000 >"$WORK/relay.log" 2>&1 &
+RELAY_SECRET_FILE="$WORK/relay-secret" "$WORK/ohttp-relay" -listen "127.0.0.1:$RPORT" -gateway "$URL" -per-hour 100000 -burst 100000 >"$WORK/relay.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 50); do
   curl -fsS "$URL/healthz" >/dev/null 2>&1 && curl -fsS -o /dev/null "$RELAY/ohttp-keys" 2>/dev/null && break
   sleep 0.2
 done
 curl -fsS "$URL/healthz" | grep -q '"status":"ok"' || { cat "$WORK/gateway.log" >&2; fail "Gateway startet nicht"; }
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: message/ohttp-req' --data x "$URL/gateway")
+[[ "$code" == 403 ]] || fail "Gateway nimmt Anfragen am Relay vorbei an (HTTP $code)"
 
 log "Simulierte Fahrten (Seed $SEED)"
 "$WORK/crowd-vectors" traces -seed "$SEED" -out "$WORK/traces.txt"

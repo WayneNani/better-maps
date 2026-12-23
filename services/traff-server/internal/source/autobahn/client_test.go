@@ -223,8 +223,8 @@ func TestSourceFetch(t *testing.T) {
 	if err != nil || len(msgs4) != 3+42 {
 		t.Errorf("after road removal: %d msgs, err %v", len(msgs4), err)
 	}
-	if len(src.lastItems) != 3 {
-		t.Errorf("stale cache entries: %d", len(src.lastItems))
+	if len(src.last) != 3 {
+		t.Errorf("stale cache entries: %d", len(src.last))
 	}
 
 	// Everything ends: messages are skipped, the result is an empty, non-nil slice.

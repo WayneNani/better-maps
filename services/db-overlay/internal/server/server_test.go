@@ -281,6 +281,29 @@ func TestRateLimitPerToken(t *testing.T) {
 	}
 }
 
+// A flood of wrong tokens is throttled, but never locks out the devices with a valid one.
+func TestUnauthorizedFlood(t *testing.T) {
+	e := newEnv(t, berlin("2026-11-26 05:00"))
+	counts := map[int]int{}
+	for i := 0; i < 50; i++ {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/v1/status", nil)
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("w", 43))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		counts[res.StatusCode]++
+		if res, _ := e.get(t, "/v1/status", true); res.StatusCode != 200 {
+			t.Fatalf("valid token during the flood, request %d: %d", i, res.StatusCode)
+		}
+	}
+	// The clock stands still: the burst (20) gets 401, the rest 429.
+	if counts[401] != 20 || counts[429] != 30 {
+		t.Errorf("wrong tokens: %v", counts)
+	}
+}
+
 func TestSanitize(t *testing.T) {
 	err := &url.Error{Op: "Post", URL: "https://app.services-bahn.de/mob/zuglauf/2%7C%23VN", Err: io.ErrUnexpectedEOF}
 	if got := sanitize(err); strings.Contains(got, "zuglauf") || !strings.Contains(got, "unexpected EOF") {

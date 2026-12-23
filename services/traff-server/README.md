@@ -21,7 +21,7 @@ Gegenstelle ist die HTTP-TraFF-Quelle der App (`libs/traffxml/traff_source.cpp`,
 Der Server läuft auf dem Heimserver hinter Cloudflare und einem Caddy-Edge und ist damit von außen erreichbar.
 Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
 
-- **Token pro Gerät**: Jede Anfrage außer `/healthz` braucht `Authorization: Bearer <token>` – TraFF-Anfragen
+- **Token pro Gerät**: Jede Anfrage außer `/healthz` und `/readyz` braucht `Authorization: Bearer <token>` – TraFF-Anfragen
   (`POST /`, `/traff`), der Infotext (`GET /`), `/status` und auch unbekannte Pfade. Der Server kennt nur
   SHA-256-Hashes (`TRAFF_TOKENS_FILE`, z. B. `~/.config/bettermaps-traff/tokens`, Rechte 600), vergleicht in
   konstanter Zeit und antwortet ohne gültiges Token mit `401` und dem Text `unauthorized` – ohne Details und ohne den
@@ -35,13 +35,13 @@ Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
   Abo-Zeit) und ein `SUBSCRIPTION_CHANGE`, wenn sich die Karten um Ansicht, Position oder Route ändern.
   Fehlversuche mit falschem Token global ≤ 5/s (Anfragen ganz ohne Token zählen nicht, bekommen aber nie mehr als
   `401`).
-- **`/healthz`** (ohne Token) antwortet nur `ok` – für Monitoring, ohne Zahlen. Den ausführlichen Zustand
+- **`/healthz`** und **`/readyz`** (ohne Token) antworten nur mit einem Wort – für Monitoring, ohne Zahlen. Den ausführlichen Zustand
   (Meldungen, Abos, Quellen, Fehler) gibt es unter **`/status`**, nur mit Token.
 - **Logs**: pro Anfrage Methode, Pfadklasse (`traff`, `status`, `other`), Status, Dauer, **Label** des Tokens und
   ggf. der Ablehnungsgrund (`auth`, `rate_limit`, `unauthorized_flood`); mit `-log-level debug` zusätzlich
   TraFF-Operation, Status und Zahl der Meldungen. Nie das Token, nie Filter/bbox oder andere Koordinaten der
   Anfrage, nie Subscription-IDs, User-Agents oder Client-Adressen (auch die Fehlermeldungen von `net/http` werden
-  bereinigt, `internal/logging`). `/healthz` wird nicht protokolliert.
+  bereinigt, `internal/logging`). `/healthz` und `/readyz` werden nicht protokolliert.
 - Abos liegen nur im Arbeitsspeicher und verfallen nach Inaktivität (`subscription-ttl`). Die Subscription-ID ist
   zufällig und nicht erratbar; sie wirkt nur zusammen mit einem gültigen Token.
 - **Container**: ohne Capabilities, `no-new-privileges`, schreibgeschütztes Dateisystem, Speicher- und CPU-Limit
@@ -54,7 +54,7 @@ Deshalb wie beim Routing-, Luftbild- und Innenraumkarten-Server:
 
 ```caddyfile
 traff.example.org {
-	# Die TraFF-Schnittstelle und der Zustand; /healthz nur intern (Monitoring direkt auf 127.0.0.1:18400).
+	# Die TraFF-Schnittstelle und der Zustand; /healthz und /readyz nur intern (Monitoring direkt auf 127.0.0.1:18400).
 	@traff path / /traff /status
 	handle @traff {
 		reverse_proxy 127.0.0.1:18400
@@ -128,7 +128,7 @@ Die App schickt das Token als `Authorization: Bearer` mit jeder TraFF-Anfrage (`
 
 ## Lokal starten (Entwicklung)
 
-Lokal mit Go 1.24, ohne Zugangskontrolle (nur auf dem eigenen Rechner!):
+Lokal mit Go 1.27 (ältere Go-Versionen ab 1.21 laden es selbst), ohne Zugangskontrolle (nur auf dem eigenen Rechner!):
 
 ```sh
 export TRAFF_INSECURE_NO_AUTH=1
@@ -160,8 +160,9 @@ podman run --rm -p 127.0.0.1:8080:8080 -e TRAFF_INSECURE_NO_AUTH=1 -e TRAFF_AUTO
 Das Image ist mehrstufig gebaut, enthält nur das statische Binary (ca. 11 MB, `distroless/static`) und läuft
 als Benutzer 65532 (non-root).
 
-Der erste vollständige Abruf aller Autobahnen dauert wegen der Drosselung etwa 1,5–2 Minuten
-(rund 110 Autobahnen × 3 Dienste, mindestens 250 ms Abstand zwischen zwei Anfragen). Bis dahin sind die Feeds leer.
+Der erste vollständige Abruf aller Autobahnen dauert wegen der Drosselung gut 80 Sekunden (rund 110 Autobahnen ×
+3 Dienste, mindestens 250 ms Abstand zwischen den Starts zweier Anfragen, höchstens 3 gleichzeitig). Bis dahin fehlen
+die Autobahnmeldungen; die anderen Quellen laufen unabhängig davon.
 
 ## Konfiguration
 
@@ -179,11 +180,14 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-autobahn` | `TRAFF_AUTOBAHN_ENABLED` | `true` | Autobahn-Quelle ein/aus |
 | `-autobahn-url` | `TRAFF_AUTOBAHN_URL` | `https://verkehr.autobahn.de/o/autobahn` | Basis-URL der API |
 | `-autobahn-roads` | `TRAFF_AUTOBAHN_ROADS` | leer = alle | Kommaliste, z. B. `A7,A9` |
-| `-autobahn-request-interval` | `TRAFF_AUTOBAHN_REQUEST_INTERVAL` | `250ms` | Mindestabstand zwischen zwei API-Anfragen |
+| `-autobahn-request-interval` | `TRAFF_AUTOBAHN_REQUEST_INTERVAL` | `250ms` | Mindestabstand zwischen dem Start zweier API-Anfragen |
+| `-autobahn-parallel` | `TRAFF_AUTOBAHN_PARALLEL` | `3` | API-Anfragen gleichzeitig (1–8); der Mindestabstand gilt trotzdem |
+| `-source-max-age` | `TRAFF_SOURCE_MAX_AGE` | `60m` | So lange liefert der Server die letzten Daten einer ausgefallenen Quelle weiter (Autobahn: je Autobahn und Dienst), danach hebt er sie auf |
 | `-user-agent` | `TRAFF_USER_AGENT` | `better-maps-traff-server/0.1 (+…)` | User-Agent für Anfragen an die API |
 | `-subscription-ttl` | `TRAFF_SUBSCRIPTION_TTL` | `1h` | Abo verfällt nach dieser Zeit ohne Anfrage |
 | `-message-lease` | `TRAFF_MESSAGE_LEASE` | `30m` | `expiration_time` einer Meldung, wird verlängert, solange die Quelle sie meldet |
 | `-max-subscriptions` | `TRAFF_MAX_SUBSCRIPTIONS` | `10000` | Höchstzahl gleichzeitiger Abos (`SUBSCRIPTION_REJECTED`) |
+| `-max-subscriptions-per-token` | `TRAFF_MAX_SUBSCRIPTIONS_PER_TOKEN` | `5` | Höchstzahl Abos je Gerät (`0` = unbegrenzt); ein neues ersetzt das am längsten unbenutzte |
 | `-max-filters` | `TRAFF_MAX_FILTERS` | `128` | Höchstzahl Filter pro Anfrage |
 | `-log-level` | `TRAFF_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `-datex2-feeds` | `TRAFF_DATEX2_FEEDS` | leer = aus | DATEX-II-Feeds als Liste `name=URL` (Komma oder Zeilenumbruch getrennt; Name aus `a-z0-9-_`). URL: `https://`, `http://` oder `file://` |
@@ -194,6 +198,7 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-dedup-distance` | `TRAFF_DEDUP_DISTANCE` | `500` | Höchstabstand in Metern, bis zu dem zwei Meldungen als derselbe Ort gelten |
 | `-dedup-spatial-distance` | `TRAFF_DEDUP_SPATIAL_DISTANCE` | `250` | Höchstabstand in Metern für Stau-Dubletten ohne Straßennummer (Crowd-Daten), `0` = aus |
 | `-crowd-url` | `TRAFF_CROWD_URL` | leer = aus | Basis-URL des Crowd-Servers, z. B. `http://crowd-traffic:8080`; abgerufen wird `/v1/segments` (eine Query wie `?bbox=…` bleibt erhalten) |
+| `-crowd-token-file` | `TRAFF_CROWD_TOKEN_FILE` | – | Datei mit dem Bearer-Token für den Export, falls der Crowd-Server eines verlangt (`CROWD_EXPORT_TOKEN_FILE`) |
 | `-crowd-interval` | `TRAFF_CROWD_INTERVAL` | `2m` | eigenes Abrufintervall der Crowd-Quelle (mind. 10 s), unabhängig von `poll-interval` |
 | `-crowd-timeout` | `TRAFF_CROWD_TIMEOUT` | `20s` | Zeitlimit für einen Abruf |
 | `-crowd-merge-distance` | `TRAFF_CROWD_MERGE_DISTANCE` | `25` | Toleranz in Metern zwischen Ausfahrts- und Einfahrtspunkt benachbarter Stau-Kacheln; `0` = nicht zusammenfassen (eine Meldung pro Kachel) |
@@ -220,7 +225,10 @@ Alle TraFF-Anfragen gehen per `POST` als XML an **eine** URL: `/` (Alias `/traff
 Spezifikation (Abschnitt 6.1) verlangt. HTTP-Fehler: `401` (Token fehlt oder falsch), `429` (Ratenlimit, mit
 `Retry-After`), `413` (Anfrage > 1 MB), `405`.
 
-`GET /healthz` antwortet ohne Token nur mit `ok` (für Monitoring). `GET /status` (mit Token) liefert den Zustand als
+`GET /healthz` antwortet ohne Token nur mit `ok`, solange der Server läuft. Für das Monitoring ist `GET /readyz` (ohne
+Token) gedacht: `200 ok`, wenn alle Quellen aktuelle Daten geliefert haben, sonst `503` mit `stale` (mindestens eine
+Quelle ist veraltet, siehe `stale` in `/status`) oder `starting` (nach dem Start noch nicht alle abgerufen, die erste
+Runde der Autobahn-API dauert einige Minuten). `GET /status` (mit Token) liefert den Zustand als
 JSON: Anzahl Meldungen, Aufhebungen, Abos, `duplicates_suppressed` (im letzten
 Abruf unterdrückte Dubletten) und je Quelle letzter Abruf, Fehler, `messages`, `duplicates`, `duplicates_total`
 sowie bei DATEX-II-Feeds `details` (Downloads, `not_modified`, `fetch_errors`, Situationen, Records, Meldungen und
@@ -314,8 +322,22 @@ nur ein Teil darin, `PARTIALLY_COVERED` (der Client behandelt das wie `OK`).
 **Gültigkeit.** `receive_time` ist der Zeitpunkt, an dem der Server die Meldung zuerst gesehen hat,
 `update_time` die letzte Änderung. `expiration_time` ist eine Frist (Standard 30 min), die verlängert wird,
 solange die Quelle die Meldung weiter meldet. Verschwindet eine Meldung aus der Quelle, verschickt der Server
-eine Aufhebung. Fällt die Quelle aus, bleiben die letzten Daten bis zum Ablauf der Frist erhalten (Crowd-Quelle:
-nur bis zum Ablauf der Crowd-Daten, siehe unten).
+eine Aufhebung.
+
+**Ausfall einer Quelle.** Jede Quelle wird unabhängig von den anderen abgerufen, eine hängende bremst die anderen
+nicht. Schlägt ein Abruf fehl, liefert der Server die letzten Daten weiter, höchstens `source-max-age` (Standard
+60 min) lang, bei der Autobahn-API je Autobahn und Dienst; danach hebt er sie auf. (Crowd-Quelle: nur bis zum Ablauf
+der Crowd-Daten, siehe unten.) Nach 5 Fehlern in Folge (Netzfehler, Zeitüberschreitung, 5xx, 429) bricht eine Runde
+der Autobahn-API ab, der nächste Versuch kommt mit dem nächsten Abruf. `last_success` in `/status` ist der letzte
+Abruf mit (weitgehend, ≥ 90 % der Anfragen) aktuellen Daten; liegt er länger als die Hälfte von `source-max-age`
+(mindestens drei Abrufe) zurück, steht `stale` auf `true`. `details` der Autobahn-Quelle: `requests`, `failed`,
+`reused` (mit älteren Daten beantwortet), `missing` (nichts mehr da) und `oldest_reused_seconds`.
+
+**Frist und Wiederholungen.** Die Frist bleibt bei 30 min: Die App entfernt Meldungen nur bei einer Aufhebung oder
+nach Ablauf, nicht, weil sie in einem neuen vollständigen Feed fehlen. Nach einem Neustart der App (neues Abo)
+blieben Staus, die inzwischen aufgelöst sind, sonst so lange stehen wie die Frist. Unveränderte Meldungen schickt der
+Server alle ~15 min erneut, aber nur solche ohne Ende in der Zukunft, also vor allem Staus; Baustellen und Sperrungen
+mit `end_time` gelten beim Client bis dahin und werden nicht wiederholt.
 
 ### Abbildung der Autobahn-Daten
 

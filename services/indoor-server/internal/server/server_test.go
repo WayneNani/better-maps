@@ -381,23 +381,29 @@ func TestRateLimit(t *testing.T) {
 	}
 }
 
+// A flood of wrong tokens is throttled, but never locks out the devices with a valid one.
 func TestUnauthorizedFlood(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.UnauthorizedPerSecond = 1
 	cfg.UnauthorizedBurst = 2
 	e := newEnv(t, cfg)
 	wrong := strings.Repeat("y", 43)
-	e.get("/v1/venues/r2", wrong)
-	e.get("/v1/venues/r2", wrong)
-	if w := e.get("/v1/venues/r2", wrong); w.Code != 429 || w.Header().Get("Retry-After") == "" {
-		t.Fatal(w.Code)
-	}
-	// Valid tokens still work: a valid lookup refunds its probe.
-	e.clock.advance(time.Second)
-	for range 5 {
-		if w := e.get("/v1/venues/r2", tokenPixel); w.Code != 200 {
-			t.Fatal(w.Code)
+	for i := range 30 {
+		want := 401
+		if i >= 2 {
+			want = 429
 		}
+		w := e.get("/v1/venues/r2", wrong)
+		if w.Code != want || (want == 429 && w.Header().Get("Retry-After") == "") {
+			t.Fatalf("attempt %d: %d, want %d", i, w.Code, want)
+		}
+		if w := e.get("/v1/venues/r2", tokenPixel); w.Code != 200 {
+			t.Fatalf("valid token during the flood, request %d: %d", i, w.Code)
+		}
+	}
+	e.clock.advance(time.Second)
+	if w := e.get("/v1/venues/r2", wrong); w.Code != 401 {
+		t.Fatalf("after the flood: %d", w.Code)
 	}
 }
 

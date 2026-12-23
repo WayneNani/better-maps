@@ -3,7 +3,8 @@
 # container with memory/CPU limits and nice.
 #
 # The import writes into <region>/data.next. Only when it succeeds is data.next swapped in; a running server is
-# restarted with the new data. A failed import leaves the running server untouched.
+# restarted with the new data and has to compute a route with it, otherwise the old data comes back (common.sh). A
+# failed or interrupted import leaves the old data in place and the server running.
 #
 # Usage: OSRM_EXTRACT=europe/germany scripts/import.sh
 set -euo pipefail
@@ -14,6 +15,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 # The result needs about 2.5 times the size of the extract (Germany: 4.6 GB -> ~11 GB); the old data stays until the
 # new one is complete.
 mkdir -p "$OSRM_REGION_DIR"
+# Leftovers of an earlier import that could not be checked or failed the check.
+if [[ -d "$OSRM_REGION_DIR/data" ]]; then rm -rf "$OSRM_REGION_DIR/data.prev" "$OSRM_REGION_DIR/data.failed"; fi
 need_kb=$(( $(stat -c %s "$OSRM_PBF") / 1024 * 25 / 10 ))
 free_kb=$(df -Pk "$OSRM_REGION_DIR" | awk 'NR==2 {print $4}')
 if [[ "${OSRM_SKIP_DISK_CHECK:-0}" != 1 ]] && (( free_kb < need_kb )); then
@@ -22,6 +25,7 @@ fi
 
 next="$OSRM_REGION_DIR/data.next"
 rm -rf "$next"
+guard_signals
 
 podman_cmd image exists "ghcr.io/project-osrm/osrm-backend:$OSRM_VERSION" ||
   podman_cmd pull "ghcr.io/project-osrm/osrm-backend:$OSRM_VERSION"
@@ -29,15 +33,17 @@ podman_cmd image exists "ghcr.io/project-osrm/osrm-backend:$OSRM_VERSION" ||
 export OSRM_IMPORT_DIR=data.next
 logfile="$OSRM_REGION_DIR/import.log"
 : >"$logfile"
+import_step() { # <compose service>, output to the log as well
+  compose --profile import run -T --rm --name "bettermaps-route-$1" "$1" 2>&1 | tee -a "$logfile"
+}
 # Filter first (see compose.yaml, service filter); OSRM_PREFILTER=0 imports the whole extract.
 if [[ "${OSRM_PREFILTER:-1}" == 1 ]]; then
   podman_cmd image exists localhost/bettermaps-osmium:latest ||
     podman_cmd build -q -t localhost/bettermaps-osmium:latest -f "$ROUTE_DIR/osmium.Containerfile" "$ROUTE_DIR" >&2
   log "filter $OSRM_REGION (roads, ferries, turn restrictions) ..."
   start=$SECONDS
-  if ! compose --profile import run -T --rm --name bettermaps-route-filter filter 2>&1 | tee -a "$logfile"; then
-    die "filter failed, log: $logfile"
-  fi
+  IMPORT_CONTAINERS=(bettermaps-route-filter)
+  run_interruptible import_step filter || die "filter failed, log: $logfile"
   log "filtered in $((SECONDS - start)) s: $(du -h "$next/$OSRM_REGION.osm.pbf" | cut -f1)"
 fi
 
@@ -49,25 +55,18 @@ fi
 if [[ -n "${ROUTE_STOP_CMD:-}" && -z "${ROUTE_RESTART_CMD:-}" ]]; then
   die "ROUTE_STOP_CMD needs ROUTE_RESTART_CMD"
 fi
-stopped=false
 if [[ -n "${ROUTE_STOP_CMD:-}" ]]; then
   log "stopping the server for the import: $ROUTE_STOP_CMD"
+  SERVER_STOPPED=true
   bash -c "$ROUTE_STOP_CMD" || die "ROUTE_STOP_CMD failed"
-  stopped=true
 fi
 
 log "import $OSRM_REGION (limits: ${OSRM_IMPORT_MEMORY} RAM, ${OSRM_THREADS} threads) ..."
-set +e
-compose --profile import run -T --rm --name bettermaps-route-import import 2>&1 | tee -a "$logfile"
-rc=${PIPESTATUS[0]}
-set -e
+IMPORT_CONTAINERS=(bettermaps-route-import)
+rc=0
+run_interruptible import_step import || rc=$?
 stats="$(grep -a 'import-stats:' "$logfile" | tail -1 || true)"
 if [[ $rc -ne 0 ]] || ! grep -q 'exit=0' <<<"$stats"; then
-  rm -rf "$next"
-  if $stopped && [[ -d "$OSRM_REGION_DIR/data" ]]; then
-    log "restarting the server with the old data: $ROUTE_RESTART_CMD"
-    bash -c "$ROUTE_RESTART_CMD" || log "ROUTE_RESTART_CMD failed"
-  fi
   die "import failed (exit $rc), log: $logfile; current data left unchanged"
 fi
 

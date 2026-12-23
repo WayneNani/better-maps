@@ -1,5 +1,6 @@
 # Shared settings for the traff-server scripts (run.sh, stop.sh, new-token.sh). Source this file, do not run it.
 # All values can be overridden through the environment.
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this file
 
 TRAFF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TRAFF_CONFIG_DIR="${TRAFF_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/bettermaps-traff}"

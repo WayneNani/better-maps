@@ -7,7 +7,7 @@
 # (/usr/local/bin/crowd-sim) for smoke tests.
 
 # --- build stage -------------------------------------------------------------------------------
-FROM docker.io/library/golang:1.24 AS build
+FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,7 +17,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/
 
 # --- runtime stage -----------------------------------------------------------------------------
 # distroless/static runs as an unprivileged user (uid 65532) and contains no shell.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/crowd-traffic /out/ohttp-relay /out/crowd-sim /usr/local/bin/
 USER 65532:65532
 ENV CROWD_LISTEN=:8080

@@ -23,11 +23,14 @@ eine Adresse mit Pfad (`https://maps.example.org/route`) funktioniert also unver
 
 | Dienst | Port (lokal) | Endpunkte | Betrieb (RAM) | Daten | Aktualisierung | Health |
 |---|---|---|---|---|---|---|
-| `route-server` | 18100 | `POST /v1/route` | Gateway 8 MB, OSRM Deutschland ~5–6 GB (Limit 6–7 GB) | `<region>/data` ~7–8 GB (+ gleich viel beim Austausch), Extrakt 4,6 GB | Import 17–20 GB RAM (siehe unten), wöchentlich bis monatlich | `GET /healthz` → `ok` (prüft OSRM nicht) |
-| `imagery-proxy` | 18200 | `GET /v1/tiles/{z}/{x}/{y}.jpg`, `GET /v1/attribution` | MapProxy ≤ 768 MB, Gateway ≤ 192 MB | Kachel-Cache ≤ 1 GB, 30 Tage | kein Import; Cache verfällt selbst | `GET /healthz` → `ok` |
-| `indoor-server` | 18300 | `GET /v1/venues?bbox=…`, `GET /v1/venues/{id}` | Gateway ~12 MB | wenige MB; Extrakte nur während des Imports | wöchentlich, Import ~3 GB (Hessen+NRW gemessen), Deutschland ungemessen (Limit 4 GB) | `GET /healthz` → `ok` |
-| `traff-server` | 18400 | `POST /` (TraFF-XML, Alias `/traff`), `GET /status` (Zustand, mit Token) | ~50–100 MB (Limit 256 MB), alles im Speicher | keine | keiner, fragt die Quellen alle 5 min ab | `GET /healthz` → `ok` |
-| `db-overlay` (optional, **inoffizielle** DB-Schnittstellen, siehe `db-overlay/README.md`) | 18500 | `GET /v1/departures`, `GET /v1/trip`, `GET /v1/station`, `GET /v1/status` | ~10–20 MB (Limit 128 MB), Caches im Speicher | keine | keiner, fragt die DB nur auf Anfrage (≤ 30/min) | `GET /healthz` → `ok` |
+| `route-server` | 18100 | `POST /v1/route` | Gateway 8 MB, OSRM Deutschland ~5–6 GB (Limit 6–7 GB) | `<region>/data` ~7–8 GB (+ gleich viel beim Austausch), Extrakt 4,6 GB | Import 17–20 GB RAM (siehe unten), wöchentlich bis monatlich | `GET /readyz` → `ok`, sonst `503 osrm` (OSRM rechnet eine Testroute) |
+| `imagery-proxy` | 18200 | `GET /v1/tiles/{z}/{x}/{y}.jpg`, `GET /v1/attribution` | MapProxy ≤ 768 MB, Gateway ≤ 192 MB | Kachel-Cache ≤ 1 GB, 30 Tage | kein Import; Cache verfällt selbst | `GET /readyz` → `ok`, sonst `503 mapproxy` |
+| `indoor-server` | 18300 | `GET /v1/venues?bbox=…`, `GET /v1/venues/{id}` | Gateway ~12 MB | wenige MB; Extrakte nur während des Imports | wöchentlich, Import ~3 GB (Hessen+NRW gemessen), Deutschland ungemessen (Limit 4 GB) | `GET /readyz` → `ok`, sonst `503 no_data` |
+| `traff-server` | 18400 | `POST /` (TraFF-XML, Alias `/traff`), `GET /status` (Zustand, mit Token) | ~50–100 MB (Limit 256 MB), alles im Speicher | keine | keiner, fragt die Quellen alle 5 min ab | `GET /readyz` → `ok`, sonst `503 stale` oder `503 starting` (nach dem Start einige Minuten) |
+| `db-overlay` (optional, **inoffizielle** DB-Schnittstellen, siehe `db-overlay/README.md`) | 18500 | `GET /v1/departures`, `GET /v1/trip`, `GET /v1/station`, `GET /v1/status` | ~10–20 MB (Limit 128 MB), Caches im Speicher | keine | keiner, fragt die DB nur auf Anfrage (≤ 30/min) | `GET /readyz` → `ok`, sonst `503 paused` (DB sperrt oder ist gestört) |
+
+`/readyz` ist für das Monitoring gedacht: ohne Token, höchstens ein Wort, das Ergebnis gilt 30 s und belastet die Backends
+deshalb nicht. `GET /healthz` → `ok` sagt bei allen nur, dass der Prozess antwortet (für Startskripte).
 
 Ausgehend brauchen MapProxy (Landes-WMS, EOX), traff-server (Autobahn-API, DATEX-II-Feeds, Mobilithek mit
 Client-Zertifikat aus `/secrets`, siehe `traff-server/README.md`) und die Downloads der Importe (Geofabrik) HTTPS
@@ -72,7 +75,8 @@ Pro Dienst eine Adresse und ein Token (je Gerät, siehe unten). Mit dem öffentl
   `0640 root:65532` (oder den Container als Root laufen lassen). `scripts/new-token.sh` setzt die Datei immer auf
   `0600` und ist deshalb für diesen Fall nicht gedacht.
 - Ratenlimits pro Token: Route 30/min (Burst 60), Luftbild 600/min (Burst 300), Indoor 120/min (Burst 60),
-  TraFF 60/min (Burst 30); Fehlversuche mit falschem Token global 5/s.
+  TraFF 60/min (Burst 30, höchstens 5 Abos je Token), DB-Overlay 120/min (Burst 60); Fehlversuche mit falschem Token
+  global 5/s (gültige Tokens sind davon nie betroffen).
 - traff-server startet ohne Token-Datei nicht (nur `TRAFF_INSECURE_NO_AUTH=1` für Tests).
 
 ## Betrieb als systemd-/Quadlet-Dienste
@@ -92,6 +96,11 @@ Quadlets gilt:
   - `INDOOR_RESTART_CMD` (z. B. `systemctl restart bettermaps-indoor-gateway.service`)
   - nötig, weil ein Bind-Mount von `data/` nach dem Austausch (`data` → `data.prev`, `data.next` → `data`) noch
     auf das alte Verzeichnis zeigt
+- **Austausch der Daten:** Nach dem Neustart fragen die Importskripte `http://127.0.0.1:<Port>/readyz` des Gateways
+  (`ROUTE_VERIFY_URL`, `INDOOR_VERIFY_URL`). Bleibt es bei `503`, kommen die alten Daten zurück und das Skript endet mit
+  Fehler. Der Route-Import dauert dadurch 35 s länger, im Fehlerfall gut 5 min. Ein mit `ROUTE_STOP_CMD` angehaltenes OSRM
+  wird auch nach `SIGTERM`/`SIGINT` wieder gestartet; nach `SIGKILL` oder Stromausfall nicht, dafür muss die Unit beim
+  Booten starten.
 - `INDOOR_KEEP_PBF=1`, wenn sich Route- und Indoor-Import einen Deutschland-Extrakt teilen (gleicher Dateiname,
   gleiches `.sha256`-Format): sonst löscht der Indoor-Import die Datei, die der Route-Import noch braucht.
 - `fetch-data.sh` setzt `INDOOR_CACHE` auf `0700`; das Indoor-Gateway deshalb nur `data/` einhängen, nicht den
@@ -153,7 +162,9 @@ keine eigene CA. Preis: ohne VPN keine Serverdienste (die App fällt still auf i
 **Relay und Gateway von verschiedenen Betreibern** laufen: das Relay sieht IP-Adressen, aber keine Inhalte, das
 Gateway Inhalte, aber keine IPs. Ein Relay im selben Homelab (z. B. das OHTTP-Relay der Praxislotse-Demo) gehört
 demselben Betreiber und hebt diese Trennung auf; es ist dafür nicht geeignet. Betrieb erst, wenn ein unabhängiges
-Relay feststeht; das Gateway passt dann als weiterer Pfad (`/crowd`) in dasselbe Schema.
+Relay feststeht; das Gateway passt dann als weiterer Pfad (`/crowd`) in dasselbe Schema. Dann auch
+`CROWD_RELAY_SECRET_FILE` setzen (sonst kann jeder am Relay vorbei senden) und den Export mit `CROWD_EXPORT_TOKEN_FILE` /
+`TRAFF_CROWD_TOKEN_FILE` schließen.
 
 ## Vor dem Livegang noch offen
 

@@ -52,13 +52,17 @@ type Guard struct {
 	cfg     Config
 	now     func() time.Time
 	sleep   func(context.Context, time.Duration) error
-	limiter *ratelimit.Limiter
+	limiter *ratelimit.Limiter // all devices together
+	fair    *ratelimit.Limiter // per device: its fair share
+	reserve float64            // what a device beyond its fair share must leave for the others
 
 	mu          sync.Mutex
 	pausedUntil time.Time
 	reason      string
 	pause       time.Duration // last pause, for doubling
+	pauses      uint64        // pauses begun so far; tells whether a request was admitted before the current one
 	consecutive int
+	seen        map[string]time.Time // last request per device
 	requests    uint64
 	failures    uint64
 	lastSuccess time.Time
@@ -69,7 +73,51 @@ func New(cfg Config, now func() time.Time) *Guard {
 	if now == nil {
 		now = time.Now
 	}
-	return &Guard{cfg: cfg, now: now, sleep: sleepCtx, limiter: ratelimit.New(cfg.PerMinute/60, cfg.Burst, now)}
+	reserve := int(float64(cfg.Burst) * reservedShare)
+	return &Guard{cfg: cfg, now: now, sleep: sleepCtx, limiter: ratelimit.New(cfg.PerMinute/60, cfg.Burst, now),
+		fair:    ratelimit.New(cfg.PerMinute/60*(1-reservedShare), cfg.Burst-reserve, now),
+		reserve: float64(reserve), seen: map[string]time.Time{}}
+}
+
+const (
+	// reservedShare of the budget is kept for the other devices while there are any: a device that used up the rest
+	// gets only what exceeds the reserve.
+	reservedShare = 1.0 / 3
+	// activeFor is how long a device counts as active after a request.
+	activeFor = 2 * time.Minute
+)
+
+type clientKey struct{}
+
+// WithClient names the device (token label) on whose behalf requests are made, for the fair sharing of the budget.
+func WithClient(ctx context.Context, label string) context.Context {
+	return context.WithValue(ctx, clientKey{}, label)
+}
+
+// Prune drops the state of idle devices; call it now and then.
+func (g *Guard) Prune() {
+	g.fair.Prune()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for label, t := range g.seen {
+		if g.now().Sub(t) > activeFor {
+			delete(g.seen, label)
+		}
+	}
+}
+
+// othersActive notes a request of the device and reports whether another one is active.
+func (g *Guard) othersActive(label string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	g.seen[label] = now
+	for l, t := range g.seen {
+		if l != label && now.Sub(t) <= activeFor {
+			return true
+		}
+	}
+	return false
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
@@ -85,43 +133,67 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // Do runs fn (one request to DB) if the guard allows it and records its outcome.
 func (g *Guard) Do(ctx context.Context, fn func(context.Context) error) error {
-	if err := g.admit(ctx); err != nil {
+	admitted, err := g.admit(ctx)
+	if err != nil {
 		return err
 	}
-	err := fn(ctx)
-	g.record(ctx, err)
+	err = fn(ctx)
+	g.record(ctx, admitted, err)
 	return err
 }
 
-func (g *Guard) admit(ctx context.Context) error {
+// check refuses requests during a pause; else it returns the number of pauses so far.
+func (g *Guard) check() (uint64, error) {
 	g.mu.Lock()
-	if now := g.now(); now.Before(g.pausedUntil) {
-		err := &PausedError{Until: g.pausedUntil, Reason: g.reason}
-		g.mu.Unlock()
-		return err
+	defer g.mu.Unlock()
+	if g.now().Before(g.pausedUntil) {
+		return 0, &PausedError{Until: g.pausedUntil, Reason: g.reason}
 	}
-	g.mu.Unlock()
-	ok, wait := g.limiter.Allow("db")
-	if ok {
-		return nil
-	}
-	if wait > g.cfg.MaxWait {
-		return ErrBusy
-	}
-	if err := g.sleep(ctx, wait); err != nil {
-		return err
-	}
-	if ok, _ := g.limiter.Allow("db"); !ok {
-		return ErrBusy
-	}
-	return nil
+	return g.pauses, nil
 }
 
-func (g *Guard) record(ctx context.Context, err error) {
+func (g *Guard) admit(ctx context.Context) (uint64, error) {
+	if _, err := g.check(); err != nil {
+		return 0, err
+	}
+	label, _ := ctx.Value(clientKey{}).(string)
+	withinShare, _ := g.fair.Allow(label)
+	take := func() (bool, time.Duration) {
+		reserve := 0.0
+		if g.othersActive(label) && !withinShare {
+			reserve = g.reserve
+		}
+		return g.limiter.AllowAbove("db", reserve)
+	}
+	ok, wait := take()
+	if !ok {
+		if wait > g.cfg.MaxWait {
+			return 0, ErrBusy
+		}
+		if err := g.sleep(ctx, wait); err != nil {
+			return 0, err
+		}
+		if ok, _ := take(); !ok {
+			return 0, ErrBusy
+		}
+	}
+	// A pause may have begun while waiting.
+	return g.check()
+}
+
+// record takes the outcome of a request into account. Requests admitted before the current pause began (admitted is
+// not the current number of pauses) say nothing about what comes after it: they neither double the pause nor end it,
+// but they may still ask for a longer one.
+func (g *Guard) record(ctx context.Context, admitted uint64, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.requests++
 	now := g.now()
+	late := admitted != g.pauses
+	if err == nil && late {
+		g.lastSuccess = now
+		return
+	}
 	if err == nil {
 		g.consecutive = 0
 		g.pause = 0
@@ -141,6 +213,13 @@ func (g *Guard) record(ctx context.Context, err error) {
 	g.failures++
 	var rate *vendo.RateLimitedError
 	switch {
+	case late && errors.Is(err, vendo.ErrBlocked):
+		if g.reason != "blocked" {
+			g.extendPause(now, "blocked", g.cfg.BlockedPause)
+		}
+	case late && errors.As(err, &rate):
+		g.extendPause(now, "rate_limited", rate.RetryAfter)
+	case late:
 	case errors.Is(err, vendo.ErrBlocked):
 		g.startPause(now, "blocked", g.cfg.BlockedPause, g.cfg.BlockedMaxPause, 0)
 	case errors.As(err, &rate):
@@ -164,9 +243,21 @@ func (g *Guard) startPause(now time.Time, reason string, first, max, atLeast tim
 	if atLeast > d {
 		d = atLeast
 	}
+	g.setPause(now, reason, d)
+}
+
+// extendPause pauses for d from now on if the current pause ends earlier.
+func (g *Guard) extendPause(now time.Time, reason string, d time.Duration) {
+	if now.Add(d).After(g.pausedUntil) {
+		g.setPause(now, reason, d)
+	}
+}
+
+func (g *Guard) setPause(now time.Time, reason string, d time.Duration) {
 	g.pause = d
 	g.reason = reason
 	g.pausedUntil = now.Add(d)
+	g.pauses++
 	if g.cfg.OnPause != nil {
 		g.cfg.OnPause(reason, d)
 	}

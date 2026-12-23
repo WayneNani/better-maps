@@ -7,7 +7,7 @@
 # Token:  podman run --rm --network none traff-server token <label>
 
 # --- build stage -------------------------------------------------------------------------------
-FROM docker.io/library/golang:1.24 AS build
+FROM docker.io/library/golang:1.27 AS build
 WORKDIR /src
 COPY go.mod ./
 RUN go mod download
@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/traff-s
 
 # --- runtime stage -----------------------------------------------------------------------------
 # distroless/static contains CA certificates and runs as an unprivileged user (uid 65532).
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/traff-server /usr/local/bin/traff-server
 USER 65532:65532
 ENV TRAFF_LISTEN=:8080

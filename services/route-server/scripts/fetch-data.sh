@@ -14,7 +14,8 @@ name="$(basename "$OSRM_PBF")"
 dst="$OSRM_PBF" tmp="$OSRM_INPUT_DIR/.$name.part" etag="$OSRM_PBF.etag"
 mkdir -p "$OSRM_INPUT_DIR"
 
-args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 -A "$OSRM_USER_AGENT" --max-filesize "${OSRM_MAX_FILESIZE:-8G}"
+# Stalled transfers (below 10 kB/s for 2 minutes) are aborted and retried.
+args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --speed-limit 10240 --speed-time 120 -A "$OSRM_USER_AGENT" --max-filesize "${OSRM_MAX_FILESIZE:-8G}"
       -R -o "$tmp" --etag-save "$tmp.etag" -w '%{http_code} %{url_effective} %{size_download}')
 if [[ -f "$dst" ]]; then
   [[ -s "$etag" ]] && args+=(--etag-compare "$etag")
@@ -35,7 +36,8 @@ fi
 log "$name: downloaded $((size / 1024 / 1024)) MiB in $((SECONDS - start)) s"
 
 # Geofabrik publishes <file>.md5 next to every extract; the effective URL is the mirror's file.
-md5="$(curl -fsSL -A "$OSRM_USER_AGENT" "$eff.md5" 2>/dev/null || curl -fsSL -A "$OSRM_USER_AGENT" "$url.md5")" ||
+md5_args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 30 -A "$OSRM_USER_AGENT")
+md5="$(curl "${md5_args[@]}" "$eff.md5" 2>/dev/null || curl "${md5_args[@]}" "$url.md5")" ||
   { rm -f "$tmp" "$tmp.etag"; die "$name: no MD5 published"; }
 echo "${md5%% *}  $tmp" | md5sum -c --status - || { rm -f "$tmp" "$tmp.etag"; die "$name: MD5 mismatch"; }
 log "$name: MD5 ok"

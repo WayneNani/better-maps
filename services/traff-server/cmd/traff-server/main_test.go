@@ -36,7 +36,7 @@ func TestServeAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
+	var logs syncBuffer
 	a, err := build(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func TestServeAndShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- a.serve(ctx, io.Discard) }()
 	deadline := time.Now().Add(2 * time.Second)
-	for a.subs.Count() != 0 && time.Now().Before(deadline) {
+	for !strings.Contains(logs.String(), "subscriptions expired") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	cancel()
