@@ -445,6 +445,8 @@ public:
                       const CountryParentNameGetterFn & countryParentNameGetter,
                       std::map<std::string, traffxml::TraffMessage> & messageCache);
 
+  ~RoutingTraffDecoder() override;
+
   /**
    * @brief Called when a map is registered for the first time and can be used.
    */

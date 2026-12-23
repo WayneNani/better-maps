@@ -1,6 +1,7 @@
 project(traffxml_tests)
 
 set(SRC
+  traff_decoder_tests.cpp
   traff_e2e_tests.cpp
   traff_model_xml_tests.cpp
   traff_source_tests.cpp
