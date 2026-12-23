@@ -129,6 +129,29 @@ public class SavedConnectionsStoreTest
   }
 
   @Test
+  public void importedConnectionsRespectTheLimit()
+  {
+    final List<SavedConnection> imported = new ArrayList<>();
+    final SavedConnectionsStore other =
+        new SavedConnectionsStore(new File(mFolder.getRoot(), "other.json"), Runnable::run, () -> mNow);
+    for (int i = 0; i < SavedConnectionsStore.MAX_ENTRIES; ++i)
+      imported.add(save(other, Fixtures.s5("import" + i, i)));
+    // The same connection twice in a file.
+    imported.add(imported.get(5));
+
+    final SavedConnectionsStore store = store();
+    save(store, Fixtures.s5("import3", 3));
+    save(store, Fixtures.s5("mine", 1000));
+    assertEquals(SavedConnectionsStore.MAX_ENTRIES - 1, store.addAll(imported));
+    assertEquals(SavedConnectionsStore.MAX_ENTRIES, store.size());
+    // The one that ended first had to go.
+    assertFalse(store.contains("import0"));
+    assertTrue(store.contains("mine"));
+    assertEquals(SavedConnectionsStore.MAX_ENTRIES, store().size());
+    assertEquals(0, store.addAll(new ArrayList<>()));
+  }
+
+  @Test
   public void removeDeletesFromFile()
   {
     final SavedConnectionsStore store = store();

@@ -144,6 +144,30 @@ public final class SavedConnectionsStore
     persist();
   }
 
+  /**
+   * Adds connections from an imported file. Connections that are saved already stay as they are; beyond the limit the
+   * ones that ended first are dropped.
+   *
+   * @return how many were added.
+   */
+  public int addAll(@NonNull List<SavedConnection> connections)
+  {
+    final List<SavedConnection> entries = entries();
+    int added = 0;
+    for (SavedConnection connection : connections)
+    {
+      if (contains(connection.getKey()))
+        continue;
+      entries.add(connection);
+      ++added;
+    }
+    while (entries.size() > MAX_ENTRIES)
+      entries.remove(oldest(entries));
+    if (added > 0)
+      persist();
+    return added;
+  }
+
   /** @return false if there was no such connection. */
   public boolean remove(@NonNull String key)
   {
@@ -317,8 +341,9 @@ public final class SavedConnectionsStore
     }
   }
 
+  /** One entry of the file, also used for the export. */
   @NonNull
-  static JsonObject toJson(@NonNull SavedConnection entry)
+  public static JsonObject toJson(@NonNull SavedConnection entry)
   {
     final JsonObject json = new JsonObject();
     json.addProperty("savedAt", entry.getSavedAt().toString());
@@ -328,8 +353,9 @@ public final class SavedConnectionsStore
     return json;
   }
 
+  /** @throws RuntimeException if |json| is incomplete or invalid. */
   @NonNull
-  static SavedConnection fromJson(@NonNull JsonObject json)
+  public static SavedConnection fromJson(@NonNull JsonObject json)
   {
     final JsonObject from = json.getAsJsonObject("from");
     final JsonObject to = json.getAsJsonObject("to");

@@ -1,34 +1,47 @@
 package app.organicmaps.settings;
-import androidx.annotation.Keep;
-
 import static app.organicmaps.backup.BackupUtils.formatReadableFolderPath;
 import static app.organicmaps.backup.BackupUtils.getMaxBackups;
 import static app.organicmaps.sdk.util.StorageUtils.isFolderWritable;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.StringRes;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceManager;
 import app.organicmaps.R;
 import app.organicmaps.backup.LocalBackupManager;
+import app.organicmaps.backup.SettingsBackup;
+import app.organicmaps.sdk.util.concurrency.ThreadPool;
+import app.organicmaps.sdk.util.concurrency.UiThread;
 import app.organicmaps.sdk.util.log.Logger;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 
 @Keep
 public class BackupSettingsFragment extends BaseXmlSettingsFragment
 {
   private ActivityResultLauncher<Intent> folderPickerLauncher;
+  private ActivityResultLauncher<String> mExportLauncher;
+  private ActivityResultLauncher<String[]> mImportLauncher;
 
   private static final String TAG = LocalBackupManager.class.getSimpleName();
   public static final String BACKUP_FOLDER_PATH_KEY = "backup_location";
@@ -68,6 +81,10 @@ public class BackupSettingsFragment extends BaseXmlSettingsFragment
   public void onCreate(Bundle savedInstanceState)
   {
     super.onCreate(savedInstanceState);
+
+    mExportLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument(SettingsBackup.MIME_TYPE),
+                                                this::exportSettings);
+    mImportLauncher = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::readSettings);
 
     folderPickerLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
       boolean isSuccess = false;
@@ -141,6 +158,127 @@ public class BackupSettingsFragment extends BaseXmlSettingsFragment
     initBackupIntervalOption();
     initMaxBackupsOption();
     initBackupNowOption();
+    initSettingsBackup();
+  }
+
+  /** better-maps: saved connections, vehicle and options in a file, see {@link SettingsBackup}. */
+  private void initSettingsBackup()
+  {
+    getPreference("settings_backup_export").setOnPreferenceClickListener(preference -> {
+      launch(mExportLauncher, SettingsBackup.FILE_NAME);
+      return true;
+    });
+    getPreference("settings_backup_import").setOnPreferenceClickListener(preference -> {
+      // Not only JSON: many file managers don't know the type.
+      launch(mImportLauncher, new String[] {"*/*"});
+      return true;
+    });
+  }
+
+  private <T> void launch(@NonNull ActivityResultLauncher<T> launcher, @NonNull T input)
+  {
+    try
+    {
+      launcher.launch(input);
+    }
+    catch (ActivityNotFoundException e)
+    {
+      showNoFileManagerError();
+    }
+  }
+
+  private void exportSettings(@Nullable Uri uri)
+  {
+    if (uri == null)
+      return;
+    final Context context = requireContext().getApplicationContext();
+    final byte[] bytes = SettingsBackup.from(context).export().getBytes(StandardCharsets.UTF_8);
+    ThreadPool.getStorage().execute(() -> {
+      boolean ok = false;
+      // "wt": an existing longer file must not keep its end.
+      try (OutputStream out = context.getContentResolver().openOutputStream(uri, "wt"))
+      {
+        if (out != null)
+        {
+          out.write(bytes);
+          ok = true;
+        }
+      }
+      catch (IOException | RuntimeException e)
+      {
+        ok = false;
+        Logger.e(TAG, "Can't write the export", e);
+      }
+      final int message = ok ? R.string.settings_backup_exported : R.string.settings_backup_failed;
+      UiThread.run(() -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
+    });
+  }
+
+  private void readSettings(@Nullable Uri uri)
+  {
+    if (uri == null)
+      return;
+    final ContentResolver resolver = requireContext().getApplicationContext().getContentResolver();
+    ThreadPool.getStorage().execute(() -> {
+      SettingsBackup.Content content = null;
+      int error = R.string.settings_backup_failed;
+      try (InputStream in = resolver.openInputStream(uri))
+      {
+        if (in != null)
+          content = SettingsBackup.parse(SettingsBackup.read(in));
+      }
+      catch (SettingsBackup.InvalidBackupException e)
+      {
+        error = e.problem == SettingsBackup.Problem.TOO_NEW ? R.string.settings_backup_too_new
+                                                            : R.string.settings_backup_not_a_backup;
+      }
+      catch (IOException | RuntimeException e)
+      {
+        Logger.e(TAG, "Can't read the import", e);
+      }
+      final SettingsBackup.Content result = content;
+      final int message = error;
+      UiThread.run(() -> {
+        if (!isAdded())
+          return;
+        if (result == null)
+          showImportMessage(message);
+        else if (result.isEmpty())
+          showImportMessage(R.string.settings_backup_import_empty);
+        else
+          confirmImport(result);
+      });
+    });
+  }
+
+  private void showImportMessage(@StringRes int message)
+  {
+    new MaterialAlertDialogBuilder(requireActivity())
+        .setMessage(message)
+        .setPositiveButton(android.R.string.ok, null)
+        .show();
+  }
+
+  private void confirmImport(@NonNull SettingsBackup.Content content)
+  {
+    final StringBuilder message = new StringBuilder();
+    if (!content.connections.isEmpty())
+      message.append(getString(R.string.settings_backup_import_connections, content.connections.size())).append('\n');
+    if (content.vehicle != null)
+      message.append(getString(R.string.settings_backup_import_vehicle, content.vehicle.name)).append('\n');
+    if (content.hasTransitOptions())
+      message.append(getString(R.string.settings_backup_import_transit)).append('\n');
+    final Context context = requireContext().getApplicationContext();
+    new MaterialAlertDialogBuilder(requireActivity())
+        .setTitle(R.string.settings_backup_import_title)
+        .setMessage(message.toString().trim())
+        .setNegativeButton(R.string.cancel, null)
+        .setPositiveButton(R.string.settings_backup_import_button,
+                           (dialog, which) -> {
+                             SettingsBackup.from(context).apply(content);
+                             Toast.makeText(context, R.string.settings_backup_imported, Toast.LENGTH_LONG).show();
+                           })
+        .show();
   }
 
   private void initBackupLocationOption()

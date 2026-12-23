@@ -25,5 +25,23 @@
       android:key="backup_history_count"
       android:title="@string/pref_backup_history_title"
       app:iconSpaceReserved="false" />
+  <!-- better-maps: what the backup of the favorites does not contain, see SettingsBackup. -->
+  <PreferenceCategory
+      android:key="settings_backup_category"
+      android:title="@string/settings_backup_category"
+      app:iconSpaceReserved="false">
+    <Preference
+        android:key="settings_backup_export"
+        android:persistent="false"
+        android:summary="@string/settings_backup_export_summary"
+        android:title="@string/settings_backup_export"
+        app:iconSpaceReserved="false" />
+    <Preference
+        android:key="settings_backup_import"
+        android:persistent="false"
+        android:summary="@string/settings_backup_import_summary"
+        android:title="@string/settings_backup_import"
+        app:iconSpaceReserved="false" />
+  </PreferenceCategory>
 
 </PreferenceScreen>
