@@ -124,6 +124,25 @@ UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_FullFeed)
   TEST_EQUAL(m_manager.GetFullFeeds().size(), 1, ());
 }
 
+// On startup, the traffic manager is enabled before the viewport (and the access token) is known.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_NoRequestWithoutActiveMwms)
+{
+  std::set<MwmSet::MwmId> none;
+  m_source.SubscribeOrChangeSubscription(none);
+  m_source.RunPendingTasks();
+  TEST(m_source.GetRequests().empty(), (m_source.GetRequests()));
+
+  // As soon as there are maps, the subscription is made.
+  Subscribe("sub1");
+  TEST_EQUAL(m_source.GetRequests().size(), 1, ());
+
+  // An empty filter list would ask for everything: keep the subscription as it is.
+  m_source.SubscribeOrChangeSubscription(none);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetRequests().size(), 1, ());
+  TEST_EQUAL(m_source.GetSubscriptionId(), "sub1", ());
+}
+
 UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_SubscribeWithoutFeedPollsImmediately)
 {
   m_source.QueueResponse(MakeResponseXml("OK", R"(subscription_id="sub1" timeout="3600")"));

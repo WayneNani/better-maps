@@ -26,6 +26,13 @@ TraffSource::TraffSource(TraffSourceManager & manager)
 
 void TraffSource::SubscribeOrChangeSubscription(std::set<MwmSet::MwmId> & mwms)
 {
+  /*
+   * Without any MWMs, there is nothing to ask for, and an empty filter list would mean everything. This is the case on
+   * startup: the GUI thread sets the viewport only after everything else, such as the access token, has been set up.
+   */
+  if (mwms.empty())
+    return;
+
   std::lock_guard<std::mutex> lock(m_mutex);
   if (!IsSubscribed())
     Subscribe(mwms);
