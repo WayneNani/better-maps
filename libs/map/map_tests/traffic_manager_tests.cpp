@@ -22,6 +22,9 @@
 #include "platform/platform_tests_support/async_gui_thread.hpp"
 #include "platform/platform_tests_support/scoped_dir.hpp"
 
+#include "geometry/mercator.hpp"
+#include "geometry/rect2d.hpp"
+
 #include "coding/internal/file_data.hpp"
 
 #include "base/file_name_utils.hpp"
@@ -272,6 +275,18 @@ public:
     }
   }
 
+  static bool WaitFor(std::function<bool()> const & condition)
+  {
+    base::Timer timer;
+    while (!condition())
+    {
+      if (timer.ElapsedSeconds() > 30)
+        return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return true;
+  }
+
   void BuildRoute()
   {
     RunInGui([this]
@@ -436,6 +451,63 @@ UNIT_CLASS_TEST(TrafficManagerTest, StorageDoesNotBlock)
   TEST_EQUAL(Load().size(), messages.size(), ());
   TEST_LESS(enableMs, readMs / 2, ());
   TEST_LESS(longestMs, writeMs, ());
+}
+
+// The server does not know which messages the app has kept from the last session: jams which were resolved while the
+// app was closed are just missing in the first feed.
+UNIT_CLASS_TEST(TrafficManagerTest, FullFeedRemovesOutdatedMessages)
+{
+  std::map<std::string, traffxml::TraffMessage> messages;
+  auto const add = [&](size_t map, std::string const & origin)
+  {
+    auto message = MakeCongestion(MessageId(map));
+    message.m_origin = origin;
+    message.m_location->m_from->m_coordinates.m_lat += map * 0.001;
+    message.m_decoded[m_mwmIds[map]][{1, 0, 0}] = traffic::SpeedGroup::G1;
+    messages.emplace(message.m_id, message);
+    return message;
+  };
+  auto current = add(0, "server");
+  add(1, "server");
+  add(2, "other server");
+  add(3, "" /* app */);
+  auto far = add(4, "server");
+  far.m_location->m_from->m_coordinates.m_lon = 10;
+  messages[far.m_id] = far;
+  Store(messages);
+  TEST_EQUAL(Load()[MessageId(1)].m_origin, "server", ());
+
+  traffxml::FullFeedInfo info;
+  info.m_origin = "server";
+  info.m_area = {m2::RectD(mercator::FromLatLon(53, 27), mercator::FromLatLon(54, 28))};
+  info.m_messageIds = {current.m_id};
+  auto const isRemoved = [&]
+  {
+    auto const cache = m_manager->GetMessageCache();
+    for (size_t map : {0, 2, 3, 4})
+      TEST(cache.contains(MessageId(map)), (map));
+    return !cache.contains(MessageId(1));
+  };
+
+  // Received before the file is read, and with a waiting message from an earlier subscription.
+  auto waiting = messages[MessageId(1)];
+  waiting.m_id = "test:waiting";
+  m_manager->ReceiveFeed({waiting});
+  m_manager->ReceiveFullFeed({current}, info);
+  m_manager->SetEnabled(true);
+  Settle();
+  TEST(isRemoved(), ());
+  TEST(!m_manager->GetMessageCache().contains(waiting.m_id), ());
+  TEST_EQUAL(GetColoredMaps(), 4, ());
+
+  // The usual order: the message is in the cache.
+  auto again = messages[MessageId(1)];
+  m_manager->ReceiveFeed({again});
+  TEST(WaitFor([&] { return !isRemoved(); }), ());
+  m_manager->ReceiveFullFeed({current}, info);
+  TEST(WaitFor(isRemoved), ());
+  Settle();
+  TEST(!Load().contains(MessageId(1)), ());
 }
 
 // Messages received before the file was read are newer.

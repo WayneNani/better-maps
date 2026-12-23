@@ -3,9 +3,14 @@
 #include "traffxml/traff_model_xml.hpp"
 #include "traffxml/traff_storage.hpp"
 
+#include "coding/hex.hpp"
+#include "coding/sha1.hpp"
+
 #include "geometry/rect2d.hpp"
 
 #include "platform/platform.hpp"
+
+#include "base/string_utils.hpp"
 
 #include <algorithm>
 #include <exception>
@@ -30,10 +35,16 @@ void TraffSource::SubscribeOrChangeSubscription(std::set<MwmSet::MwmId> & mwms)
 
 std::string TraffSource::GetMwmFilters(std::set<MwmSet::MwmId> & mwms)
 {
-  std::vector<m2::RectD> rects;
-  for (auto mwmId : mwms)
-    rects.push_back(mwmId.GetInfo()->m_bordersRect);
+  auto rects = GetMwmRects(mwms);
   return traffxml::FiltersToXml(rects);
+}
+
+std::vector<m2::RectD> TraffSource::GetMwmRects(std::set<MwmSet::MwmId> const & mwms)
+{
+  std::vector<m2::RectD> rects;
+  for (auto const & mwmId : mwms)
+    rects.push_back(mwmId.GetInfo()->m_bordersRect);
+  return rects;
 }
 
 void MockTraffSource::Create(TraffSourceManager & manager)
@@ -141,6 +152,12 @@ std::string MakeUnsubscribeRequest(std::string const & subscriptionId)
   return "<request operation=\"UNSUBSCRIBE\" subscription_id=\"" + subscriptionId + "\"/>";
 }
 
+std::string MakeOrigin(std::string const & url)
+{
+  auto const hash = coding::SHA1::CalculateForString(url);
+  return "http:" + strings::MakeLowerCase(ToHex(hash.data(), hash.size()));
+}
+
 void HttpTraffSource::Create(TraffSourceManager & manager, std::string const & url, std::string const & token)
 {
   std::unique_ptr<HttpTraffSource> source =
@@ -151,6 +168,7 @@ void HttpTraffSource::Create(TraffSourceManager & manager, std::string const & u
 HttpTraffSource::HttpTraffSource(TraffSourceManager & manager, std::string const & url, std::string const & token)
   : TraffSource(manager)
   , m_url(url)
+  , m_origin(MakeOrigin(url))
   , m_token(token)
 {
   m_link->m_source = this;
@@ -166,7 +184,7 @@ HttpTraffSource::PostFn HttpTraffSource::GetPostFn() const
   return [url = m_url, token = m_token](std::string const & data) { return HttpPost(url, token, data); };
 }
 
-void HttpTraffSource::SendRequest(std::string && data, ResponseHandler handler)
+void HttpTraffSource::SendRequest(std::string && data, ResponseHandler handler, std::vector<m2::RectD> && area)
 {
   LOG(LDEBUG, ("Sending request:\n", data));
 
@@ -175,7 +193,8 @@ void HttpTraffSource::SendRequest(std::string && data, ResponseHandler handler)
   m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
 
   // The source may be destroyed before the request completes: do not capture `this`.
-  RunAsync([link = m_link, post = GetPostFn(), data = std::move(data), handler]()
+  RunAsync([link = m_link, post = GetPostFn(), data = std::move(data), handler,
+            area = std::move(area)]()
   {
     // Nobody catches exceptions on this thread, they would terminate the app.
     TraffResponse response;
@@ -192,6 +211,7 @@ void HttpTraffSource::SendRequest(std::string && data, ResponseHandler handler)
 
     try
     {
+      response.m_requestedArea = area;
       {
         std::lock_guard<std::mutex> lock(link->m_mutex);
         if (link->m_source)
@@ -270,7 +290,7 @@ void HttpTraffSource::Subscribe(std::set<MwmSet::MwmId> & mwms)
 
   m_isSubscribePending = true;
   m_isSubscriptionOutdated = false;
-  SendRequest(std::move(data), &HttpTraffSource::OnSubscribeResponse);
+  SendRequest(std::move(data), &HttpTraffSource::OnSubscribeResponse, GetMwmRects(mwms));
 }
 
 void HttpTraffSource::SubscribeToActiveMwms()
@@ -333,11 +353,24 @@ void HttpTraffSource::OnResponseFailed(ResponseStatus status)
   }
 }
 
-void HttpTraffSource::OnFeedReceived(TraffFeed & feed)
+void HttpTraffSource::OnFeedReceived(TraffFeed & feed, std::vector<m2::RectD> const & fullFeedArea)
 {
   OnResponseOk();
   m_unknownSubscriptionCount = 0;
-  m_manager.ReceiveFeed(std::move(feed));
+  for (auto & message : feed)
+    message.m_origin = m_origin;
+  if (fullFeedArea.empty())
+  {
+    m_manager.ReceiveFeed(std::move(feed));
+    return;
+  }
+
+  FullFeedInfo info;
+  info.m_origin = m_origin;
+  info.m_area = fullFeedArea;
+  for (auto const & message : feed)
+    info.m_messageIds.insert(message.m_id);
+  m_manager.ReceiveFullFeed(std::move(feed), std::move(info));
 }
 
 void HttpTraffSource::OnSubscribeResponse(TraffResponse & response)
@@ -362,8 +395,13 @@ void HttpTraffSource::OnSubscribeResponse(TraffResponse & response)
         m_subscriptionId = response.m_subscriptionId;
       }
       m_timeout = response.m_timeout;
+      /*
+       * The feed has all messages for the area, unless the service covers just a part of it. If there are no messages at
+       * all, the service may just have been started, or it delivers them with the first poll.
+       */
       if (response.m_feed && !response.m_feed.value().empty())
-        OnFeedReceived(response.m_feed.value());
+        OnFeedReceived(response.m_feed.value(), response.m_status == ResponseStatus::Ok ? response.m_requestedArea
+                                                                                        : std::vector<m2::RectD>());
       else
       {
         OnResponseOk();

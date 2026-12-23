@@ -24,6 +24,9 @@ using namespace std;
 
 namespace traffxml
 {
+// Only used in our own file, see `TraffMessage::m_origin`.
+char constexpr kOriginAttribute[] = "better_maps_origin";
+
 /**
  * @brief Creates and initializes a `boost::bimap`.
  *
@@ -1066,6 +1069,10 @@ bool MessageFromXml(pugi::xml_node const & node,
 
   // TODO urgency (not yet implemented in struct)
 
+  // Only from our own file: it is not up to the sender of a message to say this.
+  if (dataSource)
+    message.m_origin = node.attribute(kOriginAttribute).as_string();
+
   ReplacedMessageIdsFromXml(node.child("merge"), message.m_replaces);
 
   if (!message.m_cancellation)
@@ -1108,6 +1115,8 @@ void MessageToXml(TraffMessage const & message, pugi::xml_node node)
 
   node.append_attribute("cancellation").set_value(message.m_cancellation);
   node.append_attribute("forecast").set_value(message.m_forecast);
+  if (!message.m_origin.empty())
+    node.append_attribute(kOriginAttribute).set_value(message.m_origin);
 
   // TODO urgency (not yet implemented in struct)
 

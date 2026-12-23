@@ -29,12 +29,16 @@ public:
   // TraffSourceManager overrides:
   void GetActiveMwms(std::set<MwmSet::MwmId> & activeMwms) override;
   void ReceiveFeed(traffxml::TraffFeed feed) override;
+  void ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info) override;
   void RegisterSource(std::unique_ptr<traffxml::TraffSource> source) override;
 
   void SetActiveMwms(std::set<MwmSet::MwmId> const & activeMwms);
 
-  /// Returns all feeds received so far.
+  /// Returns all feeds received so far, including full ones.
   std::vector<traffxml::TraffFeed> GetFeeds();
+
+  /// Returns the descriptions of all full feeds received so far.
+  std::vector<traffxml::FullFeedInfo> GetFullFeeds();
 
   /**
    * @brief Waits until at least `count` feeds have been received.
@@ -50,6 +54,7 @@ private:
   std::condition_variable m_condition;
   std::set<MwmSet::MwmId> m_activeMwms;
   std::vector<traffxml::TraffFeed> m_feeds;
+  std::vector<traffxml::FullFeedInfo> m_fullFeeds;
   std::vector<std::unique_ptr<traffxml::TraffSource>> m_sources;
 };
 

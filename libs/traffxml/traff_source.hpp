@@ -8,6 +8,8 @@
 
 #include "platform/http_client.hpp"
 
+#include "geometry/rect2d.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -15,6 +17,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace traffxml
 {
@@ -55,6 +58,17 @@ public:
    * @param feed The traffic feed.
    */
   virtual void ReceiveFeed(traffxml::TraffFeed feed) = 0;
+
+  /**
+   * @brief Processes a traffic feed with all current messages of a service, i.e. drops earlier messages of the same
+   * service which are missing in it.
+   *
+   * This method is safe to call from any thread.
+   *
+   * @param feed The traffic feed.
+   * @param info The service, the area and the IDs of the messages in the feed.
+   */
+  virtual void ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info) = 0;
 
   /**
    * @brief Registers a `TraffSource`.
@@ -252,6 +266,11 @@ protected:
    * @return A `filter_list` in XML format.
    */
   static std::string GetMwmFilters(std::set<MwmSet::MwmId> & mwms);
+
+  /**
+   * @brief Returns the areas of a set of MWMs, i.e. those used by `GetMwmFilters()`.
+   */
+  static std::vector<m2::RectD> GetMwmRects(std::set<MwmSet::MwmId> const & mwms);
 
   /**
    * @brief Subscribes to a traffic service.
@@ -591,8 +610,9 @@ private:
    *
    * @param data The TraFF request, in XML format.
    * @param handler The method which processes the response.
+   * @param area Passed on to the handler as `TraffResponse::m_requestedArea`.
    */
-  void SendRequest(std::string && data, ResponseHandler handler);
+  void SendRequest(std::string && data, ResponseHandler handler, std::vector<m2::RectD> && area = {});
 
   /**
    * @brief Ensures that no response reaches this source any more.
@@ -632,8 +652,9 @@ private:
   /**
    * @brief Processes a TraFF feed.
    * @param feed The feed.
+   * @param fullFeedArea The area for which the feed has all messages, empty if it may have just some of them.
    */
-  void OnFeedReceived(TraffFeed & feed);
+  void OnFeedReceived(TraffFeed & feed, std::vector<m2::RectD> const & fullFeedArea = {});
 
   /**
    * @brief Processes the response to a subscribe request.
@@ -668,6 +689,11 @@ private:
    * @brief The URL for the TraFF service.
    */
   const std::string m_url;
+
+  /**
+   * @brief Identifies the service in `TraffMessage::m_origin`. A hash, as the URL should not appear in more files.
+   */
+  const std::string m_origin;
 
   /**
    * @brief The access token for the TraFF service, empty for none. Never logged.

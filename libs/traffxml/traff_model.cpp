@@ -1,7 +1,10 @@
 #include "traffxml/traff_model.hpp"
 
+#include "geometry/mercator.hpp"
+
 #include "base/logging.hpp"
 
+#include <algorithm>
 #include <iomanip>
 #include <unordered_map>
 
@@ -221,6 +224,24 @@ void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta,
         // if target[mwm] does not contain segment, add speed group
         targetSimpleColoring[rsid] = sg;
   }
+}
+
+bool FullFeedInfo::IsOutdated(TraffMessage const & message) const
+{
+  if (m_origin.empty() || message.m_origin != m_origin || !message.m_location ||
+      m_messageIds.contains(message.m_id))
+    return false;
+
+  m2::RectD rect;
+  for (auto const * point : {&message.m_location->m_from, &message.m_location->m_at, &message.m_location->m_via,
+                             &message.m_location->m_notVia, &message.m_location->m_to})
+    if (*point)
+      rect.Add(mercator::FromLatLon((*point)->m_coordinates));
+  if (!rect.IsValid())
+    return false;
+  // Coordinates are rounded in requests, i.e. it is not certain what happens at the border.
+  rect.Inflate(0.001, 0.001);
+  return std::any_of(m_area.begin(), m_area.end(), [&rect](m2::RectD const & area) { return area.IsRectInside(rect); });
 }
 
 void ConsolidateFeeds(std::vector<TraffFeed> & feeds)

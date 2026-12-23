@@ -40,6 +40,21 @@ void TestSourceManager::ReceiveFeed(traffxml::TraffFeed feed)
   m_condition.notify_all();
 }
 
+void TestSourceManager::ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_fullFeeds.push_back(std::move(info));
+  }
+  ReceiveFeed(std::move(feed));
+}
+
+std::vector<traffxml::FullFeedInfo> TestSourceManager::GetFullFeeds()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return m_fullFeeds;
+}
+
 void TestSourceManager::RegisterSource(std::unique_ptr<traffxml::TraffSource> source)
 {
   m_sources.push_back(std::move(source));

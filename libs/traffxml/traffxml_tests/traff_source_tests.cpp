@@ -19,7 +19,9 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace traff_source_tests
 {
@@ -87,6 +89,39 @@ UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_SubscribeDeliversFeed)
   TEST(m_source.GetAvailability() == TraffSource::Availability::IsAvailable, ());
   TEST(!m_source.IsPollNeeded(), ());
   TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + minutes(5)), ());
+}
+
+// Only the answer to a new subscription has all messages, and only if the service covers the whole area.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_FullFeed)
+{
+  Subscribe("sub1");
+  auto fullFeeds = m_manager.GetFullFeeds();
+  TEST_EQUAL(fullFeeds.size(), 1, ());
+  TEST(!fullFeeds[0].m_origin.empty(), ());
+  TEST(fullFeeds[0].m_messageIds == std::unordered_set<std::string>({"test:sub1"}), ());
+  TEST_EQUAL(fullFeeds[0].m_area, std::vector<m2::RectD>({m_mwmId.GetInfo()->m_bordersRect}), ());
+  TEST_EQUAL(m_manager.GetFeeds()[0][0].m_origin, fullFeeds[0].m_origin, ());
+
+  auto const feed = MakeMessageXml("test:1", kCongestion);
+  m_source.QueueResponse(MakeResponseXml("OK", "", feed));
+  m_source.Poll();
+  m_source.RunPendingTasks();
+  m_source.QueueResponse(MakeResponseXml("OK", "", feed));
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetOperation(2), "SUBSCRIPTION_CHANGE", ());
+  TEST_EQUAL(m_manager.GetFeeds().size(), 3, ());
+  TEST_EQUAL(m_manager.GetFeeds()[1][0].m_origin, fullFeeds[0].m_origin, ());
+  TEST_EQUAL(m_manager.GetFullFeeds().size(), 1, ());
+
+  // A new subscription, but the service does not cover all of the area.
+  m_source.QueueResponse(MakeResponseXml("OK"));
+  m_source.Unsubscribe();
+  m_source.QueueResponse(MakeResponseXml("PARTIALLY_COVERED", R"(subscription_id="sub2")", feed));
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_manager.GetFeeds().size(), 4, ());
+  TEST_EQUAL(m_manager.GetFullFeeds().size(), 1, ());
 }
 
 UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_SubscribeWithoutFeedPollsImmediately)

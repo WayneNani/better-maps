@@ -3,6 +3,7 @@
 //#include "traffxml/traff_foo.hpp"
 
 #include "geometry/latlon.hpp"
+#include "geometry/rect2d.hpp"
 
 #include "indexer/mwm_set.hpp"
 
@@ -13,6 +14,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace traffxml
@@ -433,9 +435,38 @@ struct TraffMessage
   std::vector<TraffEvent> m_events;
   std::vector<std::string> m_replaces;
   GlobalSimpleColoring m_decoded;
+  /**
+   * Identifies the service the message was received from, see `FullFeedInfo`. Empty if unknown, e.g. for messages from
+   * other apps. This is not part of TraFF, but it is stored in the message cache.
+   */
+  std::string m_origin;
 };
 
 using TraffFeed = std::vector<TraffMessage>;
+
+/**
+ * @brief Describes a feed which contains all current messages of a service for an area, not just the changes.
+ *
+ * A message the service delivered earlier and which is missing in such a feed is no longer current: the service has no
+ * way of cancelling messages which were delivered to a previous subscription.
+ */
+struct FullFeedInfo
+{
+  /**
+   * @brief Whether an earlier message is outdated, because it is missing in the feed.
+   *
+   * This is only the case if the message is from the same service, and all of its points are inside the area: other
+   * messages may be missing just because they were not requested.
+   */
+  bool IsOutdated(TraffMessage const & message) const;
+
+  /** The service, see `TraffMessage::m_origin`. */
+  std::string m_origin;
+  /** The requested area, in Mercator coordinates. */
+  std::vector<m2::RectD> m_area;
+  /** The IDs of the messages in the feed. */
+  std::unordered_set<std::string> m_messageIds;
+};
 
 // TODO Capabilities
 
@@ -487,6 +518,12 @@ struct TraffResponse
    * @brief A feed of traffic messages sent as part of the response.
    */
   std::optional<TraffFeed> m_feed;
+
+  /**
+   * @brief The area for which messages were requested, in Mercator coordinates. Not part of the response, it is set by
+   * the sender of a subscribe request.
+   */
+  std::vector<m2::RectD> m_requestedArea;
 };
 
 /**

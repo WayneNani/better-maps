@@ -183,6 +183,7 @@ void TrafficManager::Clear()
     m_messageCache.clear();
     m_feedQueue.clear();
     m_isRestorePending = false;
+    m_fullFeeds.clear();
   }
   OnTrafficDataUpdate();
 }
@@ -499,6 +500,11 @@ bool TrafficManager::RestoreCache()
   m_lastStorageUpdate = steady_clock::now();
   for (auto & message : feed)
   {
+    // A full feed was received before the file was read.
+    if (std::any_of(m_fullFeeds.begin(), m_fullFeeds.end(),
+                    [&message](traffxml::FullFeedInfo const & info) { return info.IsOutdated(message); }))
+      continue;
+
     // A map may have been replaced while the file was parsed.
     if (std::any_of(message.m_decoded.begin(), message.m_decoded.end(),
                     [](auto const & kv) { return !kv.first.GetInfo()->IsUpToDate(); }))
@@ -559,6 +565,36 @@ void TrafficManager::ReceiveFeed(traffxml::TraffFeed feed)
     m_isFeedQueueSortInvalid = true;
   }
   m_condition.notify_one();
+}
+
+void TrafficManager::ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Everything which is waiting is older than this feed.
+    for (auto & waiting : m_feedQueue)
+      std::erase_if(waiting, [&info](traffxml::TraffMessage const & message) { return info.IsOutdated(message); });
+    m_feedQueue.push_back(std::move(feed));
+    m_isFeedQueueSortInvalid = true;
+    // The cache is left to the worker thread: it may be about to add an older message.
+    m_fullFeeds.push_back(std::move(info));
+  }
+  m_condition.notify_one();
+}
+
+bool TrafficManager::RemoveOutdatedMessages()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  if (m_fullFeeds.empty())
+    return false;
+  size_t const removed = std::erase_if(m_messageCache, [this](auto const & kv)
+  {
+    return std::any_of(m_fullFeeds.begin(), m_fullFeeds.end(),
+                       [&kv](traffxml::FullFeedInfo const & info) { return info.IsOutdated(kv.second); });
+  });
+  m_fullFeeds.clear();
+  LOG(LINFO, ("Removed", removed, "message(s) which are missing in a full feed"));
+  return removed > 0;
 }
 
 void TrafficManager::RegisterSource(std::unique_ptr<traffxml::TraffSource> source)
@@ -754,6 +790,7 @@ void TrafficManager::ThreadRoutine()
 
     if (m_isRestorePending)
       hasUpdates |= RestoreCache();
+    hasUpdates |= RemoveOutdatedMessages();
 
     if (!IsTestMode())
     {

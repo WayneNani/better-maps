@@ -278,6 +278,14 @@ public:
   virtual void ReceiveFeed(traffxml::TraffFeed feed) override;
 
   /**
+   * @brief Processes a traffic feed with all current messages of a service, i.e. drops earlier messages of the same
+   * service which are missing in it.
+   *
+   * This method is safe to call from any thread.
+   */
+  void ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info) override;
+
+  /**
    * @brief Registers a `TraffSource`.
    * @param source The source.
    */
@@ -389,6 +397,15 @@ private:
    * @return True if at least one message with a decoded location was read, i.e. a traffic update needs to be sent.
    */
   bool RestoreCache();
+
+  /**
+   * @brief Removes messages from the cache which are missing in full feeds received since the last call.
+   *
+   * Must be called on the traffic worker thread before messages are decoded, without holding `m_mutex`.
+   *
+   * @return True if messages were removed.
+   */
+  bool RemoveOutdatedMessages();
 
   /**
    * @brief Writes the message cache to file storage.
@@ -760,6 +777,11 @@ private:
    * has changed by more than a certain threshold.
    */
   std::atomic<bool> m_isFeedQueueSortInvalid = false;
+
+  /**
+   * @brief Full feeds for which the worker thread has yet to call `RemoveOutdatedMessages()`.
+   */
+  std::vector<traffxml::FullFeedInfo> m_fullFeeds;
 
   /**
    * @brief Cache of all currently active TraFF messages.
