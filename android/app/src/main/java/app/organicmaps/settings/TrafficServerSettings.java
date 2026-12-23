@@ -54,16 +54,13 @@ public final class TrafficServerSettings
                                      Config.getTrafficHttpUrlDefault());
   }
 
-  /** Passes the token for the current TraFF URL to the core. Call after the framework is initialized. */
+  /**
+   * Passes the token for the current TraFF URL to the core. Call after the framework is initialized. To change the URL,
+   * use {@link Config#setTrafficHttpServer}, which sets both in one step.
+   */
   public static void applyToCore(@NonNull Context context)
   {
-    applyToCore(context, Config.getTrafficHttpUrl());
-  }
-
-  /** Passes the token for |url| to the core; call before the URL itself is changed to |url|. */
-  public static void applyToCore(@NonNull Context context, @Nullable String url)
-  {
-    final boolean sent = get(context).apply(url, Config::setTrafficHttpToken);
+    final boolean sent = get(context).apply(Config.getTrafficHttpUrl(), Config::setTrafficHttpToken);
     Logger.i(TAG, "TraFF access token " + (sent ? "in use" : "not in use"));
   }
 

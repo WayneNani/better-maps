@@ -346,10 +346,8 @@ public final class OwnServerSettings
     @Override
     public void setServer(@NonNull String url, @NonNull String token)
     {
-      // Each call takes effect at once: no combination of the new token with the old address or the other way round.
-      Config.setTrafficHttpToken("");
-      Config.setTrafficHttpUrl(url);
-      Config.setTrafficHttpToken(token);
+      // URL and token in one call, so that no request goes out with only one of them changed.
+      Config.setTrafficHttpServer(Config.getTrafficHttpEnabled(), url, token);
     }
   }
 }

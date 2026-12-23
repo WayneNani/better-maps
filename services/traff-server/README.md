@@ -333,9 +333,10 @@ Abruf mit (weitgehend, ≥ 90 % der Anfragen) aktuellen Daten; liegt er länger 
 (mindestens drei Abrufe) zurück, steht `stale` auf `true`. `details` der Autobahn-Quelle: `requests`, `failed`,
 `reused` (mit älteren Daten beantwortet), `missing` (nichts mehr da) und `oldest_reused_seconds`.
 
-**Frist und Wiederholungen.** Die Frist bleibt bei 30 min: Die App entfernt Meldungen nur bei einer Aufhebung oder
-nach Ablauf, nicht, weil sie in einem neuen vollständigen Feed fehlen. Nach einem Neustart der App (neues Abo)
-blieben Staus, die inzwischen aufgelöst sind, sonst so lange stehen wie die Frist. Unveränderte Meldungen schickt der
+**Frist und Wiederholungen.** Die Frist bleibt bei 30 min: App-Versionen bis 2026-12-22 entfernen Meldungen
+nur bei einer Aufhebung oder nach Ablauf; nach einem Neustart der App (neues Abo) blieben aufgelöste Staus sonst so
+lange stehen wie die Frist. Neuere entfernen auch, was im ersten Feed eines neuen Abos fehlt, aber nicht, wenn das
+Abo über die Abdeckung des Servers hinausreicht (`PARTIALLY_COVERED`). Unveränderte Meldungen schickt der
 Server alle ~15 min erneut, aber nur solche ohne Ende in der Zukunft, also vor allem Staus; Baustellen und Sperrungen
 mit `end_time` gelten beim Client bis dahin und werden nicht wiederholt.
 
