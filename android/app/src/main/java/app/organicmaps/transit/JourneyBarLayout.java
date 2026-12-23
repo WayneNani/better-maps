@@ -171,19 +171,21 @@ public final class JourneyBarLayout
   }
 
   /**
-   * Labels to try for a line, longest first, e.g. "RE8 (62012)", "RE8" or "FlixTrain FLX10", "FLX10": without a
-   * part in parentheses, then the last word (usually the line number).
+   * Labels to try for a line, longest first, e.g. "RE8" for "RE8 (62012)" or "FlixTrain FLX10", "FLX10": without a
+   * part in parentheses (the train number, which the badge below shows already), then the last word (usually the line
+   * number).
    */
   @NonNull
   public static List<String> labelCandidates(@NonNull String text)
   {
     final List<String> result = new ArrayList<>();
-    addCandidate(result, text);
     final String withoutParentheses = text.replaceAll("\\s*\\([^)]*\\)", "");
     addCandidate(result, withoutParentheses);
     final String[] words = withoutParentheses.trim().split("\\s+");
     if (words.length > 1)
       addCandidate(result, words[words.length - 1]);
+    if (result.isEmpty())
+      addCandidate(result, text);
     return result;
   }
 

@@ -70,6 +70,15 @@
         tools:text="17:29" />
 
       <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/departure_delay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:textAppearance="@style/MwmTextAppearance.Body4"
+        android:textStyle="bold"
+        tools:text="+2" />
+
+      <com.google.android.material.textview.MaterialTextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:paddingStart="@dimen/margin_quarter"
@@ -86,9 +95,19 @@
         tools:text="17:46" />
 
       <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/duration"
+        android:id="@+id/arrival_delay"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:textAppearance="@style/MwmTextAppearance.Body4"
+        android:textStyle="bold"
+        tools:text="+2" />
+
+      <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/duration"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
         android:layout_marginStart="@dimen/margin_half"
         android:textAppearance="@style/MwmTextAppearance.Body3"
         tools:text="17 min" />

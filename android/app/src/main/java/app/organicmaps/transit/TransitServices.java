@@ -10,8 +10,10 @@ import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 import androidx.core.content.ContextCompat;
 import app.organicmaps.BuildConfig;
+import app.organicmaps.sdk.transit.LazyTransitService;
 import app.organicmaps.sdk.transit.OnlineTransitService;
 import app.organicmaps.sdk.transit.TransitItinerary;
+import app.organicmaps.sdk.transit.TransitService;
 import app.organicmaps.sdk.transit.TransitServiceConfig;
 import app.organicmaps.sdk.transit.db.DbOverlayClient;
 import app.organicmaps.sdk.transit.db.DbOverlayService;
@@ -79,7 +81,7 @@ public final class TransitServices
     registerDefaultProvider();
     mSavedConnections =
         new SavedConnectionsStore(new File(new File(mContext.getFilesDir(), "transit"), "saved_connections.json"),
-                                  Executors.newSingleThreadExecutor(), Instant::now);
+                                  Executors.newSingleThreadExecutor(), mMainExecutor, Instant::now);
   }
 
   @NonNull
@@ -272,7 +274,8 @@ public final class TransitServices
   {
     mServerUrl = mSettings.getServerUrl();
     final TransitServiceConfig config = TransitServiceConfig.builder(getUserAgent()).setBaseUrl(mServerUrl).build();
-    final OnlineTransitService service = new OnlineTransitService(config, mMainExecutor);
+    // The HTTP and API clients are built with the first request, i.e. not at the app start and not without consent.
+    final TransitService service = new LazyTransitService(() -> new OnlineTransitService(config, mMainExecutor));
     final TransitousProvider provider;
     if (mSettings.isDefaultServer())
       provider = new TransitousProvider(service);

@@ -134,6 +134,25 @@ public class TransitDeparturesPresenterTest
   }
 
   @Test
+  public void failedRefreshKeepsTheOldDeparturesWithTheirTimeAndSaysSo()
+  {
+    mPresenter.load(52.52, 13.41);
+    mProvider.mDepartureResults.get(0).complete(alexanderplatz());
+    mPresenter.refresh();
+    mProvider.mDepartureResults.get(1).fail(
+        new TransitServiceException(TransitServiceException.Kind.NETWORK, 0, null, "offline", null));
+    assertEquals(DeparturesState.Status.CONTENT, state().getStatus());
+    assertEquals(2, state().getItems().size());
+    assertEquals("17:00", state().getUpdatedAt());
+    assertEquals(TransitError.NETWORK, state().getError());
+    assertFalse(state().isRefreshing());
+
+    mPresenter.refresh();
+    mProvider.mDepartureResults.get(2).complete(alexanderplatz());
+    assertNull(state().getError());
+  }
+
+  @Test
   public void refreshWithoutPlaceDoesNothing()
   {
     mPresenter.refresh();

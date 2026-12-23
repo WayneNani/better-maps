@@ -40,6 +40,7 @@ import app.organicmaps.sdk.util.Config;
 import app.organicmaps.util.ThemeUtils;
 import app.organicmaps.util.UiUtils;
 import app.organicmaps.util.WindowInsetUtils;
+import app.organicmaps.widget.menu.MainMenu;
 import app.organicmaps.widget.menu.MyPositionButton;
 import app.organicmaps.widget.placepage.PlacePageViewModel;
 import com.google.android.material.badge.BadgeDrawable;
@@ -359,7 +360,12 @@ public class MapButtonsController extends Fragment
     // Move the buttons containers to follow the place page
     if (mInnerRightButtonsFrame != null
         && (isBehindPlacePage(mInnerRightButtonsFrame) || isMoving(mInnerRightButtonsFrame)))
-      applyMove(mInnerRightButtonsFrame, translationY);
+    {
+      // better-maps: nothing to give way to if the menu is beside these buttons.
+      final View menu = requireActivity().findViewById(R.id.menu_frame);
+      final boolean besideMenu = menu != null && MainMenu.isBeside(menu);
+      applyMove(mInnerRightButtonsFrame, besideMenu ? mContentHeight : translationY);
+    }
     if (mInnerLeftButtonsFrame != null
         && (isBehindPlacePage(mInnerLeftButtonsFrame) || isMoving(mInnerLeftButtonsFrame)))
       applyMove(mInnerLeftButtonsFrame, translationY);

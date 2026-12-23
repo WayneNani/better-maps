@@ -8,7 +8,7 @@
   <string name="aerial_imagery_url_hint">z. B. https://luftbild.example.org</string>
   <string name="aerial_imagery_token">Zugangs-Token</string>
   <string name="aerial_imagery_token_hint">Das Token dieses Geräts aus scripts/new-token.sh. Leer lassen, um das gespeicherte Token zu behalten.</string>
-  <string name="aerial_imagery_needs_server">Bitte zuerst den Luftbild-Server einrichten (Einstellungen → Kartendarstellung → Luftbild-Server)</string>
+  <string name="aerial_imagery_needs_server">Bitte zuerst den Luftbild-Server einrichten</string>
   <string name="aerial_imagery_attribution_title">Quellen des Luftbilds</string>
   <string name="aerial_imagery_attribution_fallback">Luftbild: Quellen nicht abrufbar</string>
   <string name="aerial_imagery_license">Lizenz: %s</string>

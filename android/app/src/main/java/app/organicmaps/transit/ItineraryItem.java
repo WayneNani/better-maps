@@ -10,6 +10,8 @@ public final class ItineraryItem
   @NonNull
   final String mKey;
   @NonNull
+  String mRidesKey;
+  @NonNull
   final String mDeparture;
   @NonNull
   final TransitFormatter.Delay mDepartureDelay;
@@ -18,6 +20,16 @@ public final class ItineraryItem
   @NonNull
   final TransitFormatter.Delay mArrivalDelay;
   final long mArrivalDayOffset;
+  // Weekday of an arrival on another day than the departure, short ("Mi.") and in full; null on the same day.
+  @Nullable
+  String mArrivalDay;
+  @Nullable
+  String mArrivalDayLong;
+  // Times for screen readers, with the delay in words, e.g. "23:56 (3 minutes late)".
+  @NonNull
+  String mDepartureSpoken;
+  @NonNull
+  String mArrivalSpoken;
   @NonNull
   final String mDuration;
   @NonNull
@@ -46,11 +58,14 @@ public final class ItineraryItem
                 @NonNull ItineraryTimeline timeline)
   {
     mKey = key;
+    mRidesKey = key;
     mDeparture = departure;
     mDepartureDelay = departureDelay;
     mArrival = arrival;
     mArrivalDelay = arrivalDelay;
     mArrivalDayOffset = arrivalDayOffset;
+    mDepartureSpoken = departure;
+    mArrivalSpoken = arrival;
     mDuration = duration;
     mTransfers = transfers;
     mBadges = badges;
@@ -61,11 +76,18 @@ public final class ItineraryItem
     mTimeline = timeline;
   }
 
-  /** Stable identity of the connection (server id), for list diffing. */
+  /** Stable identity of the connection (server id). */
   @NonNull
   public String getKey()
   {
     return mKey;
+  }
+
+  /** Identity of the connection by its rides, the same after a refresh with other delays, for list diffing. */
+  @NonNull
+  public String getRidesKey()
+  {
+    return mRidesKey;
   }
 
   /** Expected departure at the start (including the walk to the first stop). */
@@ -99,6 +121,34 @@ public final class ItineraryItem
   public long getArrivalDayOffset()
   {
     return mArrivalDayOffset;
+  }
+
+  /** Short weekday of an arrival on another day, e.g. "Mi." (a "+1" would look like a delay); null on the same day. */
+  @Nullable
+  public String getArrivalDay()
+  {
+    return mArrivalDay;
+  }
+
+  /** The arrival with its weekday if it is on another day, e.g. "00:23 Mi.". */
+  @NonNull
+  public String getArrivalWithDay()
+  {
+    return mArrivalDay == null ? mArrival : mArrival + " " + mArrivalDay;
+  }
+
+  /** The departure for screen readers, with the delay in words, e.g. "23:56 (3 minutes late)". */
+  @NonNull
+  public String getDepartureSpoken()
+  {
+    return mDepartureSpoken;
+  }
+
+  /** The arrival for screen readers, with day and delay in words, e.g. "00:23 (Wednesday, 5 minutes late)". */
+  @NonNull
+  public String getArrivalSpoken()
+  {
+    return mArrivalSpoken;
   }
 
   @NonNull

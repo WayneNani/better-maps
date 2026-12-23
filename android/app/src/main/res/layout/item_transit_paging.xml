@@ -8,6 +8,7 @@
   <com.google.android.material.button.MaterialButton
     android:id="@+id/paging_button"
     style="@style/Widget.Material3.Button.TextButton"
+    android:textColor="@color/base_accent"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     tools:text="@string/transit_later" />

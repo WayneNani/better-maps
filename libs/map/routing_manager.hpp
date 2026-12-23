@@ -134,9 +134,9 @@ public:
 
   enum class Recommendation
   {
-    // It can be recommended if location is found almost immediately
-    // after restoring route points from file. In this case we can
-    // rebuild route using "my position".
+    // It can be recommended with the first location after restoring
+    // route points from file. In this case we can rebuild route
+    // using "my position".
     RebuildAfterPointsLoading = 0,
   };
   using RouteRecommendCallback = std::function<void(Recommendation)>;
@@ -445,7 +445,8 @@ private:
     std::vector<RouteMarkData> m_routeMarks;
   };
   std::map<uint32_t, RoutePointsTransaction> m_routePointsTransactions;
-  std::chrono::steady_clock::time_point m_loadRoutePointsTimestamp;
+  // The start of a restored route is to become my position again with the first location.
+  bool m_startWaitsForMyPosition = false;
   std::map<std::string, m2::PointF> m_transitSymbolSizes;
 
   TransitReadManager * m_transitReadManager = nullptr;

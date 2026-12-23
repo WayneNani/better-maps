@@ -14,7 +14,8 @@ public enum Mode
     @Override
     public boolean isEnabled(@NonNull Context context)
     {
-      return !SubwayManager.isEnabled() && TrafficManager.INSTANCE.isEnabled();
+      // The core draws traffic and the subway scheme independently: both may be on.
+      return TrafficManager.INSTANCE.isEnabled();
     }
 
     @Override

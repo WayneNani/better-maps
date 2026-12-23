@@ -169,8 +169,9 @@ public final class SavedConnectionCard implements SavedConnectionsStore.Listener
   {
     mHandler.removeCallbacks(mTick);
     final Instant now = mClock.now();
+    // The first time, the file is read in the background and the store calls again.
     final UpcomingConnection next =
-        mStarted && mSettings.isShownOnMap()
+        mStarted && mSettings.isShownOnMap() && mStore.load()
             ? UpcomingConnection.find(mStore.getAll(), now, mSettings.getHiddenOnMap(), mItems)
             : null;
     mShown = next;
@@ -192,7 +193,7 @@ public final class SavedConnectionCard implements SavedConnectionsStore.Listener
   {
     final SavedConnection saved = next.getSaved();
     // On the way, the arrival matters: "11:27 – 11:57".
-    final String time = next.isOnTheWay() ? next.getItem().getDeparture() + " – " + next.getItem().getArrival()
+    final String time = next.isOnTheWay() ? next.getItem().getDeparture() + " – " + next.getItem().getArrivalWithDay()
                                           : next.getItem().getDeparture();
     mTime.setText(time);
     mWhen.setText(next.getWhen());

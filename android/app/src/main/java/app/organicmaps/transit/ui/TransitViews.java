@@ -3,10 +3,16 @@ package app.organicmaps.transit.ui;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.method.LinkMovementMethod;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.text.style.URLSpan;
+import android.view.View;
 import android.widget.TextView;
 import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
@@ -14,9 +20,12 @@ import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.core.content.ContextCompat;
 import app.organicmaps.R;
+import app.organicmaps.transit.AndroidTransitTexts;
+import app.organicmaps.transit.ItineraryItem;
 import app.organicmaps.transit.LineBadge;
 import app.organicmaps.transit.TransitError;
 import app.organicmaps.transit.TransitFormatter;
+import app.organicmaps.transit.TransitTexts;
 import app.organicmaps.util.ThemeUtils;
 import app.organicmaps.util.UiUtils;
 
@@ -49,7 +58,7 @@ public final class TransitViews
    * Colors a time by its delay (red if late, green with realtime data if on time or early, default otherwise) and
    * shows the delay text ("+3") next to it.
    */
-  public static void bindTime(@NonNull TextView time, @Nullable TextView delayView, @NonNull String text,
+  public static void bindTime(@NonNull TextView time, @Nullable TextView delayView, @NonNull CharSequence text,
                               @NonNull TransitFormatter.Delay delay, boolean cancelled)
   {
     final Context context = time.getContext();
@@ -65,8 +74,40 @@ public final class TransitViews
     if (delayView != null)
     {
       UiUtils.setTextAndHideIfEmpty(delayView, delay.getText());
+      final TransitTexts texts = new AndroidTransitTexts(context);
+      delayView.setContentDescription(switch (delay.getStatus())
+      {
+        case LATE -> texts.late(delay.getMinutes());
+        case EARLY -> texts.early(-delay.getMinutes());
+        default -> null;
+      });
       delayView.setTextColor(delay.isLate() ? lateColor(context) : onTimeColor(context));
     }
+  }
+
+  /**
+   * Binds the times of a connection. An arrival on another day has its weekday next to it, smaller and in a neutral
+   * color, so that it is not taken for a delay. Screen readers get day and delay in words with the times.
+   */
+  public static void bindTimes(@NonNull TextView departure, @NonNull TextView departureDelay, @NonNull TextView arrival,
+                               @NonNull TextView arrivalDelay, @NonNull ItineraryItem item)
+  {
+    bindTime(departure, departureDelay, item.getDeparture(), item.getDepartureDelay(), item.isCancelled());
+    departure.setContentDescription(item.getDepartureSpoken());
+    departureDelay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+    final SpannableString text = new SpannableString(item.getArrivalWithDay());
+    final int start = item.getArrival().length();
+    if (text.length() > start)
+    {
+      text.setSpan(new RelativeSizeSpan(0.8f), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+      text.setSpan(
+          new ForegroundColorSpan(ThemeUtils.getColor(arrival.getContext(), android.R.attr.textColorSecondary)), start,
+          text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+    bindTime(arrival, arrivalDelay, text, item.getArrivalDelay(), item.isCancelled());
+    arrival.setContentDescription(item.getArrivalSpoken());
+    arrivalDelay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
   }
 
   public static void setStrikeThrough(@NonNull TextView view, boolean strike)
@@ -91,9 +132,33 @@ public final class TransitViews
     }
   }
 
+  /**
+   * "As of 23:34" for the shown connections; bold once they are some minutes old, and red with "Offline" (or "Not
+   * updated") in front after a failed refresh. Null without a time.
+   */
+  @Nullable
+  public static CharSequence asOf(@NonNull Context context, @Nullable String updatedAt, boolean outdated,
+                                  @Nullable TransitError error)
+  {
+    if (updatedAt == null)
+      return null;
+    String text = context.getString(R.string.transit_departures_updated, updatedAt);
+    if (error != null)
+      text = context.getString(error == TransitError.NETWORK ? R.string.transit_offline : R.string.transit_not_updated)
+           + " · " + text;
+    if (!outdated && error == null)
+      return text;
+    final SpannableString spannable = new SpannableString(text);
+    spannable.setSpan(new StyleSpan(Typeface.BOLD), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    if (error != null)
+      spannable.setSpan(new ForegroundColorSpan(lateColor(context)), 0, text.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    return spannable;
+  }
+
   /** "Data: Transitous and sources" (or a prefix + that), linked to the provider's sources page. */
-  public static void bindAttribution(@NonNull TextView view, @Nullable String prefix, @Nullable String providerName,
-                                     @Nullable String url)
+  public static void bindAttribution(@NonNull TextView view, @Nullable CharSequence prefix,
+                                     @Nullable String providerName, @Nullable String url)
   {
     if (providerName == null || url == null)
     {
@@ -101,7 +166,7 @@ public final class TransitViews
       return;
     }
     final String attribution = view.getContext().getString(R.string.transit_attribution, providerName);
-    final String text = prefix == null ? attribution : prefix + " · " + attribution;
+    final CharSequence text = prefix == null ? attribution : TextUtils.concat(prefix, " · ", attribution);
     final SpannableString spannable = new SpannableString(text);
     spannable.setSpan(new URLSpan(url), text.length() - attribution.length(), text.length(),
                       Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

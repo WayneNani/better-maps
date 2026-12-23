@@ -67,6 +67,7 @@ public class TransitSheetLayout extends LinearLayout
   // A child asked to keep the gesture.
   private boolean mChildKeeps;
   private boolean mDragStarted;
+  private boolean mTouched;
   private float mDownX;
   private float mDownY;
   private float mLastY;
@@ -107,9 +108,20 @@ public class TransitSheetLayout extends LinearLayout
     return mFlingVelocity;
   }
 
+  /** A finger is on the sheet. */
+  public boolean isTouched()
+  {
+    return mTouched;
+  }
+
   @Override
   public boolean dispatchTouchEvent(MotionEvent ev)
   {
+    final int touch = ev.getActionMasked();
+    if (touch == MotionEvent.ACTION_DOWN)
+      mTouched = true;
+    else if (touch == MotionEvent.ACTION_UP || touch == MotionEvent.ACTION_CANCEL)
+      mTouched = false;
     final DragListener listener = mListener;
     if (listener == null)
       return super.dispatchTouchEvent(ev);

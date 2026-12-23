@@ -59,6 +59,18 @@
     <item quantity="other">%d stops</item>
   </plurals>
   <string name="transit_track">Pl. %1$s</string>
+  <!-- Where a bus or tram stops, e.g. "Stop A1". -->
+  <string name="transit_bus_stop">Stop %1$s</string>
+  <!-- Delays for screen readers. -->
+  <plurals name="transit_spoken_late">
+    <item quantity="one">%d minute late</item>
+    <item quantity="other">%d minutes late</item>
+  </plurals>
+  <plurals name="transit_spoken_early">
+    <item quantity="one">%d minute early</item>
+    <item quantity="other">%d minutes early</item>
+  </plurals>
+  <string name="transit_spoken_on_time">on time</string>
   <string name="transit_walk">Walk %1$s</string>
   <string name="transit_walk_distance">Walk %1$s (%2$s)</string>
   <string name="transit_start">Start</string>
@@ -97,6 +109,12 @@
   <string name="transit_departures_from">Departures from %1$s</string>
   <string name="transit_departures_refresh">Refresh</string>
   <string name="transit_departures_updated">As of %1$s</string>
+  <!-- Age and refreshing of the shown connections. -->
+  <string name="transit_refresh">Refresh connections</string>
+  <string name="transit_offline">Offline</string>
+  <string name="transit_not_updated">Not updated</string>
+  <!-- Error of a refresh, then the time of the departures still shown. -->
+  <string name="transit_not_refreshed">%1$s Departures as of %2$s.</string>
   <string name="transit_departures_empty">No departures in the near future.</string>
   <string name="transit_departures_no_stop">No stop with departures found nearby.</string>
   <string name="transit_departures_enable">Show departures with realtime data</string>

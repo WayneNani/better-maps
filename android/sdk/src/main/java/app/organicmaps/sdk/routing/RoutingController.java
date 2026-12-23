@@ -333,8 +333,12 @@ public class RoutingController
     Framework.nativeSetRoutingListener(mRoutingListener);
     Framework.nativeSetRouteProgressListener(mRoutingProgressListener);
     Framework.nativeSetRoutingRecommendationListener(recommendation -> UiThread.run(() -> {
-      if (recommendation == RouteRecommendationType.RebuildAfterPointsLoading)
-        setStartPoint(locationHelper.getMyPosition());
+      if (recommendation != RouteRecommendationType.RebuildAfterPointsLoading)
+        return;
+      final MapObject myPosition = locationHelper.getMyPosition();
+      // At the same place the point is only marked as my position; build again to show it.
+      if (myPosition != null && !setStartPoint(myPosition))
+        checkAndBuildRoute();
     }));
     Framework.nativeSetRoutingLoadPointsListener(mRoutingLoadPointsListener);
   }

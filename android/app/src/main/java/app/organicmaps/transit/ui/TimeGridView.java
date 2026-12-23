@@ -222,6 +222,9 @@ public final class TimeGridView extends View
   private TimeGridLayout mLayout;
   // Wide enough for the longest time label, e.g. "10:58 PM".
   private float mAxisWidth;
+  // The delays ("+3") do not fit beside all times, e.g. with a large font: they get a line of their own. Computed with
+  // the layout.
+  private boolean mDelaysBelow;
   // Other departures of the selected ride, null without a selection.
   @Nullable
   private AlternativesItem mAlternatives;
@@ -499,7 +502,8 @@ public final class TimeGridView extends View
     {
       final TimeGridLayout.Params params = new TimeGridLayout.Params();
       params.height = getHeight();
-      params.top = Math.round(labelHeight() + dp(6));
+      mDelaysBelow = !delaysFitBesideTimes();
+      params.top = Math.round(labelHeight() * (mDelaysBelow ? 2 : 1) + dp(6));
       params.bottom = params.top;
       params.axisWidth = Math.round(leadingWidth());
       params.columnWidth = Math.round(dp(COLUMN_DP));
@@ -641,6 +645,24 @@ public final class TimeGridView extends View
     return new RectF(lane.left, touch[2 * index], lane.right, touch[2 * index + 1]);
   }
 
+  /** True if all time labels with their delays, e.g. "23:56 +3", are narrow enough not to touch their neighbours. */
+  private boolean delaysFitBesideTimes()
+  {
+    final float max = dp(COLUMN_DP + GAP_DP) - dp(2);
+    for (ItineraryItem item : mItems)
+      if (mLabel.measureText(label(item.getDeparture(), item.getDepartureDelay())) > max
+          || mLabel.measureText(label(item.getArrival(), item.getArrivalDelay())) > max)
+        return false;
+    return true;
+  }
+
+  @NonNull
+  private static String label(@NonNull String time, @NonNull TransitFormatter.Delay delay)
+  {
+    final String text = delay.getText();
+    return text.isEmpty() ? time : time + " " + text;
+  }
+
   private float labelHeight()
   {
     mLabel.getFontMetrics(mMetrics);
@@ -683,7 +705,9 @@ public final class TimeGridView extends View
     for (int i = 0; i < layout.getColumns().size() && i < mItems.size(); ++i)
     {
       final TimeGridLayout.Column column = layout.getColumns().get(i);
-      if (i == selected)
+      // Out of view, also with its time labels: do not draw it (each faded column costs an offscreen buffer).
+      if (i == selected || !isColumnVisible(column.getLeft(), column.getRight(), axisRight, viewportRight,
+                                            dp(LABEL_OVERHANG_DP)))
         continue;
       if (selected >= 0)
       {
@@ -714,6 +738,13 @@ public final class TimeGridView extends View
       canvas.drawCircle(axisRight, nowY, dp(3), mNowLine);
   }
 
+  /** Whether a column, widened by |overhang| on both sides, shows between the axis and the end of the view port. */
+  @VisibleForTesting
+  static boolean isColumnVisible(float left, float right, float viewLeft, float viewRight, float overhang)
+  {
+    return right + overhang > viewLeft && left - overhang < viewRight;
+  }
+
   private void drawColumn(@NonNull Canvas canvas, @NonNull TimeGridLayout.Column column, @NonNull ItineraryItem item)
   {
     drawColumn(canvas, column, item, -1);
@@ -739,12 +770,22 @@ public final class TimeGridView extends View
       drawRide(canvas, mRect, badge, block.getSegment().isCancelled() ? CANCELLED_ALPHA : 0xFF);
     }
 
-    // Departure above, arrival below, colored by delay.
+    // Departure above, arrival below, with the delay and colored by it.
     mLabel.getFontMetrics(mMetrics);
-    setLabelStyle(item.getDepartureDelay(), item.isCancelled());
-    canvas.drawText(item.getDeparture(), centerX, column.getTop() - dp(3) - mMetrics.descent, mLabel);
-    setLabelStyle(item.getArrivalDelay(), item.isCancelled());
-    canvas.drawText(item.getArrival(), centerX, column.getBottom() + dp(3) - mMetrics.ascent, mLabel);
+    drawTime(canvas, item.getDeparture(), item.getDepartureDelay(), item.isCancelled(), centerX,
+             column.getTop() - dp(3) - mMetrics.descent, -labelHeight());
+    drawTime(canvas, item.getArrival(), item.getArrivalDelay(), item.isCancelled(), centerX,
+             column.getBottom() + dp(3) - mMetrics.ascent, labelHeight());
+  }
+
+  /** @param lineOffset distance of the line for the delay if it does not fit beside the time. */
+  private void drawTime(@NonNull Canvas canvas, @NonNull String time, @NonNull TransitFormatter.Delay delay,
+                        boolean cancelled, float centerX, float baseline, float lineOffset)
+  {
+    setLabelStyle(delay, cancelled);
+    canvas.drawText(mDelaysBelow ? time : label(time, delay), centerX, baseline, mLabel);
+    if (mDelaysBelow && !delay.getText().isEmpty())
+      canvas.drawText(delay.getText(), centerX, baseline + lineOffset, mLabel);
   }
 
   /** A ride block with its line name if it fits. */
@@ -1210,8 +1251,9 @@ public final class TimeGridView extends View
       lines.add(badge.getText());
     final String transport = item.isWalkOnly() ? getContext().getString(R.string.transit_walk, item.getDuration())
                                                : String.join(", ", lines);
-    return getContext().getString(R.string.transit_grid_column, item.getDeparture(), item.getArrival(),
-                                  item.getDuration(), transport);
+    final String text = getContext().getString(R.string.transit_grid_column, item.getDepartureSpoken(),
+                                               item.getArrivalSpoken(), item.getDuration(), transport);
+    return item.isCancelled() ? text + ", " + getContext().getString(R.string.transit_cancelled) : text;
   }
 
   /** The sheet's background: under the lane. */

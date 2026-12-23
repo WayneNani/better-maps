@@ -26,16 +26,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 
 /**
  * Connections saved by the user, stored as one JSON file in the app's private storage. Nothing is sent anywhere.
  * <p>
- * The file is read once on first access; every change is written in the background (atomically via a temporary
- * file). A broken file is kept aside as "*.broken" and the list starts empty; single broken entries are skipped. A
- * file of a newer, unknown format version is kept aside as well instead of being overwritten.
- * <p>
- * All methods must be called on one thread (the main thread).
+ * The file is read once: in the background with {@link #load()}, or on the first access if that comes earlier. Every
+ * change is written in the background (atomically via a temporary file). A broken file is kept aside as "*.broken" and
+ * the list starts empty; single broken entries are skipped. A file of a newer, unknown format version is kept aside as
+ * well instead of being overwritten. <p> All methods must be called on one thread (the main thread).
  */
 public final class SavedConnectionsStore
 {
@@ -56,22 +57,30 @@ public final class SavedConnectionsStore
   @NonNull
   private final Executor mIoExecutor;
   @NonNull
+  private final Executor mMainExecutor;
+  @NonNull
   private final TransitConnectionsPresenter.Clock mClock;
   @NonNull
   private final List<Listener> mListeners = new CopyOnWriteArrayList<>();
   @Nullable
   private List<SavedConnection> mEntries;
+  // Reads the file, on whichever thread comes first.
+  @NonNull
+  private final FutureTask<List<SavedConnection>> mRead = new FutureTask<>(this::read);
+  private boolean mLoadRequested;
   // Entries of the file that could not be read, for tests and diagnostics.
   private int mSkipped;
 
   /**
-   * @param ioExecutor runs the file writes in order, e.g. a single thread executor.
+   * @param ioExecutor reads the file and runs the file writes in order, e.g. a single thread executor.
+   * @param mainExecutor the thread of all other calls; the listeners are told there that the file has been read.
    */
-  public SavedConnectionsStore(@NonNull File file, @NonNull Executor ioExecutor,
+  public SavedConnectionsStore(@NonNull File file, @NonNull Executor ioExecutor, @NonNull Executor mainExecutor,
                                @NonNull TransitConnectionsPresenter.Clock clock)
   {
     mFile = file;
     mIoExecutor = ioExecutor;
+    mMainExecutor = mainExecutor;
     mClock = clock;
   }
 
@@ -83,6 +92,34 @@ public final class SavedConnectionsStore
   public void removeListener(@NonNull Listener listener)
   {
     mListeners.remove(listener);
+  }
+
+  /**
+   * Reads the file in the background if needed.
+   *
+   * @return true if the connections are there already; otherwise the listeners are called as soon as they are. Screens
+   * that can wait use this before {@link #getAll()}, which would read the file on the calling thread.
+   */
+  public boolean load()
+  {
+    if (mEntries != null)
+      return true;
+    if (!mLoadRequested)
+    {
+      mLoadRequested = true;
+      mIoExecutor.execute(() -> {
+        mRead.run();
+        mMainExecutor.execute(this::onRead);
+      });
+    }
+    return mEntries != null;
+  }
+
+  private void onRead()
+  {
+    // An access in between took the entries and may have changed them; the listeners still wait for the first ones.
+    entries();
+    notifyListeners();
   }
 
   /** Upcoming connections first (earliest departure first), then past ones (latest first). */
@@ -226,12 +263,23 @@ public final class SavedConnectionsStore
   private List<SavedConnection> entries()
   {
     if (mEntries == null)
-      mEntries = load();
+    {
+      // Does nothing if the file is being read or has been read.
+      mRead.run();
+      try
+      {
+        mEntries = mRead.get();
+      }
+      catch (ExecutionException | InterruptedException e)
+      {
+        throw new IllegalStateException(e);
+      }
+    }
     return mEntries;
   }
 
   @NonNull
-  private List<SavedConnection> load()
+  private List<SavedConnection> read()
   {
     final List<SavedConnection> result = new ArrayList<>();
     if (!mFile.exists())
@@ -313,6 +361,11 @@ public final class SavedConnectionsStore
     root.add("connections", connections);
     final String text = root.toString();
     mIoExecutor.execute(() -> write(text));
+    notifyListeners();
+  }
+
+  private void notifyListeners()
+  {
     for (Listener listener : mListeners)
       listener.onSavedConnectionsChanged();
   }

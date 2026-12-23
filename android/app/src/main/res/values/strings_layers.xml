@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: hints of the map layers menu. -->
+<resources>
+  <string name="traffic_layer_needs_source">No traffic source is set up, so the layer stays empty.</string>
+  <string name="layer_set_up">Set up</string>
+</resources>

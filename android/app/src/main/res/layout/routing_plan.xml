@@ -65,7 +65,7 @@
               android:layout_width="@dimen/routing_toolbar_button"
               android:layout_height="@dimen/routing_toolbar_button"
               android:layout_marginEnd="@dimen/margin_half_plus"
-              android:contentDescription="@string/subway"
+              android:contentDescription="@string/transit_settings_title"
               tools:button="@drawable/ic_route_planning_metro_40px"
               tools:buttonTint="?iconTintLight" />
 
@@ -140,6 +140,7 @@
           android:layout_height="?attr/actionBarSize"
           android:layout_alignParentEnd="true"
           android:layout_centerVertical="true"
+          android:contentDescription="@string/routing_options_title"
           android:scaleType="center"
           app:srcCompat="@drawable/ic_settings" />
       </RelativeLayout>

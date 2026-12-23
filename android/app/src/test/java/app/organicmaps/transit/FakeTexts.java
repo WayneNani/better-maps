@@ -57,6 +57,34 @@ class FakeTexts implements TransitTexts
 
   @NonNull
   @Override
+  public String busStop(@NonNull String track)
+  {
+    return "Stop " + track;
+  }
+
+  @NonNull
+  @Override
+  public String late(long minutes)
+  {
+    return minutes + " min late";
+  }
+
+  @NonNull
+  @Override
+  public String early(long minutes)
+  {
+    return minutes + " min early";
+  }
+
+  @NonNull
+  @Override
+  public String onTime()
+  {
+    return "on time";
+  }
+
+  @NonNull
+  @Override
   public String walk(@NonNull String duration, @NonNull String distance)
   {
     return "Walk " + duration + (distance.isEmpty() ? "" : " (" + distance + ")");

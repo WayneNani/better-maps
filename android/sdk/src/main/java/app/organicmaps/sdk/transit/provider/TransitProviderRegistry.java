@@ -187,6 +187,18 @@ public class TransitProviderRegistry
     return request(new Key("plan", providerId, request), providers, p -> p.plan(request));
   }
 
+  /** Like {@link #plan}, but ignores a cached result (refresh of a shown search). A running request is reused. */
+  @NonNull
+  public AsyncResult<ProviderResult<TransitPlan>> refreshPlan(@NonNull TransitPlanRequest request,
+                                                              @Nullable String providerId)
+  {
+    synchronized (mLock)
+    {
+      mCache.remove(new Key("plan", providerId, request));
+    }
+    return plan(request, providerId);
+  }
+
   /** Next departures at the stop nearest to the given point. */
   @NonNull
   public AsyncResult<ProviderResult<TransitDepartures>> departuresNear(double lat, double lon, int limit)

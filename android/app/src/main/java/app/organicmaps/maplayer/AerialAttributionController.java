@@ -1,6 +1,7 @@
 package app.organicmaps.maplayer;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.method.LinkMovementMethod;
@@ -8,6 +9,7 @@ import android.view.View;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import app.organicmaps.R;
 import app.organicmaps.sdk.Framework;
 import app.organicmaps.sdk.Map;
@@ -24,11 +26,13 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 
 /**
  * Shows the attribution of the aerial imagery layer (better-maps) on the map while the layer is on: a small text with
  * the sources of the visible area, tappable for the full list with licenses. The sources come from the imagery server
- * (/v1/attribution), asked again when the view changed noticeably (checked once a second). The token is never logged.
+ * (/v1/attribution), asked again when the view changed noticeably (checked once a second while the layer is on; nothing
+ * runs while it is off). The token is never logged.
  */
 public final class AerialAttributionController
 {
@@ -39,6 +43,8 @@ public final class AerialAttributionController
 
   @NonNull
   private final TextView mView;
+  @NonNull
+  private final BooleanSupplier mIsMapCreated;
   private final Handler mHandler = new Handler(Looper.getMainLooper());
   private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
   private final Runnable mPoll = this::poll;
@@ -49,24 +55,57 @@ public final class AerialAttributionController
   private String mLastKey;
   private boolean mFailed;
   private boolean mResumed;
+  private boolean mPolling;
+  // The layer switch and the server settings. Held here: the preferences keep listeners weakly.
+  private final SharedPreferences.OnSharedPreferenceChangeListener mSettingsListener = (prefs, key) -> restart();
 
   public AerialAttributionController(@NonNull TextView view)
   {
+    this(view, Map::isEngineCreated);
+  }
+
+  @VisibleForTesting
+  AerialAttributionController(@NonNull TextView view, @NonNull BooleanSupplier isMapCreated)
+  {
     mView = view;
+    mIsMapCreated = isMapCreated;
     mView.setOnClickListener(v -> showDetails(v.getContext()));
   }
 
   public void onResume()
   {
+    if (!mResumed)
+      prefs().registerOnSharedPreferenceChangeListener(mSettingsListener);
     mResumed = true;
-    mHandler.removeCallbacks(mPoll);
-    poll();
+    restart();
   }
 
   public void onPause()
   {
+    if (mResumed)
+      prefs().unregisterOnSharedPreferenceChangeListener(mSettingsListener);
     mResumed = false;
+    mPolling = false;
     mHandler.removeCallbacks(mPoll);
+  }
+
+  @NonNull
+  private SharedPreferences prefs()
+  {
+    return mView.getContext().getSharedPreferences(AerialImagerySettings.PREFS_NAME, Context.MODE_PRIVATE);
+  }
+
+  private void restart()
+  {
+    mHandler.removeCallbacks(mPoll);
+    poll();
+  }
+
+  /** Whether the next check of the view is scheduled, i.e. the layer is on and the map visible. */
+  @VisibleForTesting
+  boolean isPolling()
+  {
+    return mPolling;
   }
 
   public void onDestroy()
@@ -77,11 +116,17 @@ public final class AerialAttributionController
 
   private void poll()
   {
+    mPolling = false;
     if (!mResumed)
       return;
-    mHandler.postDelayed(mPoll, POLL_MS);
     final AerialImagerySettings settings = AerialImagerySettings.get(mView.getContext());
-    if (!settings.isActive() || !Map.isEngineCreated())
+    final boolean active = settings.isActive();
+    if (active)
+    {
+      mPolling = true;
+      mHandler.postDelayed(mPoll, POLL_MS);
+    }
+    if (!active || !mIsMapCreated.getAsBoolean())
     {
       mView.setVisibility(View.GONE);
       mLastKey = null;

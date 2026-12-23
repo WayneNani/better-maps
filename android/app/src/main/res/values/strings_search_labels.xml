@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: spoken labels of buttons in the search. -->
+<resources>
+  <string name="search_voice_input">Voice input</string>
+  <string name="search_pick_contact">Address from contacts</string>
+</resources>

@@ -75,6 +75,34 @@ public final class AndroidTransitTexts implements TransitTexts
 
   @NonNull
   @Override
+  public String busStop(@NonNull String track)
+  {
+    return mResources.getString(R.string.transit_bus_stop, track);
+  }
+
+  @NonNull
+  @Override
+  public String late(long minutes)
+  {
+    return mResources.getQuantityString(R.plurals.transit_spoken_late, (int) minutes, (int) minutes);
+  }
+
+  @NonNull
+  @Override
+  public String early(long minutes)
+  {
+    return mResources.getQuantityString(R.plurals.transit_spoken_early, (int) minutes, (int) minutes);
+  }
+
+  @NonNull
+  @Override
+  public String onTime()
+  {
+    return mResources.getString(R.string.transit_spoken_on_time);
+  }
+
+  @NonNull
+  @Override
   public String walk(@NonNull String duration, @NonNull String distance)
   {
     if (distance.isEmpty())

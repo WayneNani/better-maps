@@ -58,6 +58,18 @@
     <item quantity="other">%d Halte</item>
   </plurals>
   <string name="transit_track">Gl. %1$s</string>
+  <!-- Haltepunkt eines Busses oder einer Straßenbahn, z. B. "Steig A1". -->
+  <string name="transit_bus_stop">Steig %1$s</string>
+  <!-- Verspätungen für Screenreader. -->
+  <plurals name="transit_spoken_late">
+    <item quantity="one">%d Minute verspätet</item>
+    <item quantity="other">%d Minuten verspätet</item>
+  </plurals>
+  <plurals name="transit_spoken_early">
+    <item quantity="one">%d Minute früher</item>
+    <item quantity="other">%d Minuten früher</item>
+  </plurals>
+  <string name="transit_spoken_on_time">pünktlich</string>
   <string name="transit_walk">Fußweg %1$s</string>
   <string name="transit_walk_distance">Fußweg %1$s (%2$s)</string>
   <string name="transit_start">Start</string>
@@ -96,6 +108,12 @@
   <string name="transit_departures_from">Abfahrten ab %1$s</string>
   <string name="transit_departures_refresh">Aktualisieren</string>
   <string name="transit_departures_updated">Stand %1$s</string>
+  <!-- Age and refreshing of the shown connections. -->
+  <string name="transit_refresh">Verbindungen aktualisieren</string>
+  <string name="transit_offline">Offline</string>
+  <string name="transit_not_updated">Nicht aktualisiert</string>
+  <!-- Error of a refresh, then the time of the departures still shown. -->
+  <string name="transit_not_refreshed">%1$s Abfahrten vom Stand %2$s.</string>
   <string name="transit_departures_empty">In nächster Zeit keine Abfahrten.</string>
   <string name="transit_departures_no_stop">Keine Haltestelle mit Abfahrten in der Nähe gefunden.</string>
   <string name="transit_departures_enable">Abfahrten mit Echtzeit anzeigen</string>

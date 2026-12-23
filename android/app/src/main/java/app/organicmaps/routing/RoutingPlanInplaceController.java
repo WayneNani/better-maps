@@ -18,6 +18,9 @@ public class RoutingPlanInplaceController extends RoutingPlanController
 
   @Nullable
   private Animator mAnimator;
+  // Waits for the first layout of the frame.
+  @Nullable
+  private Runnable mPendingAnimation;
 
   public RoutingPlanInplaceController(@NonNull MwmActivity activity,
                                       ActivityResultLauncher<Intent> startDrivingOptionsForResult,
@@ -33,16 +36,16 @@ public class RoutingPlanInplaceController extends RoutingPlanController
   {
     if (mAnimator != null)
     {
-      mAnimator.cancel();
       mAnimator.removeAllListeners();
+      mAnimator.cancel();
     }
+    if (mPendingAnimation != null)
+      getFrame().removeCallbacks(mPendingAnimation);
+    mPendingAnimation = null;
     if (show)
       UiUtils.show(getFrame());
 
-    mAnimator = animateFrame(show, () -> {
-      if (!show)
-        UiUtils.hide(getFrame());
-    });
+    animateFrame(show);
   }
 
   public void onSaveState(@NonNull Bundle outState)
@@ -55,14 +58,15 @@ public class RoutingPlanInplaceController extends RoutingPlanController
     restoreRoutingPanelState(state);
   }
 
-  @Nullable
-  private ValueAnimator animateFrame(final boolean show, final @Nullable Runnable completion)
+  private void animateFrame(final boolean show)
   {
     if (!checkFrameHeight())
     {
-      getFrame().post(() -> animateFrame(show, completion));
-      return null;
+      mPendingAnimation = () -> animateFrame(show);
+      getFrame().post(mPendingAnimation);
+      return;
     }
+    mPendingAnimation = null;
 
     mRoutingPlanListener.onRoutingPlanStartAnimate(show);
 
@@ -73,13 +77,17 @@ public class RoutingPlanInplaceController extends RoutingPlanController
       @Override
       public void onAnimationEnd(Animator animation)
       {
-        if (completion != null)
-          completion.run();
+        if (!show)
+          UiUtils.hide(getFrame());
+        // The map is a SurfaceView: the system does not draw the window where it was transparent at the last layout.
+        // A layout while the frame was still (partly) outside of the screen left a "hole" over the map, and the frame
+        // stayed invisible in its final place. Lay out again to update the transparent region.
+        getFrame().requestLayout();
       }
     });
     animator.setDuration(mAnimToggle);
+    mAnimator = animator;
     animator.start();
-    return animator;
   }
 
   public interface RoutingPlanListener

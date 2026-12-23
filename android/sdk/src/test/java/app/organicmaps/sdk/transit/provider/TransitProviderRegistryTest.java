@@ -364,6 +364,19 @@ public class TransitProviderRegistryTest
   }
 
   @Test
+  public void refreshPlanBypassesCacheButNotARunningRequest()
+  {
+    mRegistry.register(mPrimary, 0);
+    observe(mRegistry.plan(REQUEST, null));
+    mPrimary.lastPlan().complete(TestModels.plan("a"));
+    observe(mRegistry.plan(REQUEST, null));
+    assertEquals(1, mPrimary.mPlanResults.size());
+    observe(mRegistry.refreshPlan(REQUEST, null));
+    observe(mRegistry.refreshPlan(REQUEST, null));
+    assertEquals(2, mPrimary.mPlanResults.size());
+  }
+
+  @Test
   public void refreshDeparturesBypassesCache()
   {
     mRegistry.register(mPrimary, 0);

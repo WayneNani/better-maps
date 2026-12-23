@@ -122,6 +122,10 @@
   <dimen name="nav_frame_padding">@dimen/margin_half</dimen>
   <dimen name="zoom_buttons_margin">58dp</dimen>
   <dimen name="map_buttons_bottom_margin">136dp</dimen>
+  <!-- better-maps: room for the bars of the route planner above and below the map buttons, less in landscape. -->
+  <dimen name="map_buttons_planning_margin">136dp</dimen>
+  <!-- better-maps: width of the connections beside the map in landscape. -->
+  <dimen name="transit_side_sheet_max_width">520dp</dimen>
   <dimen name="map_buttons_bottom_max_width">300dp</dimen>
 
   <dimen name="appbar_elevation">4dp</dimen>

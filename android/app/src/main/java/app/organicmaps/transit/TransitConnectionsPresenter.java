@@ -19,7 +19,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -41,6 +43,14 @@ public final class TransitConnectionsPresenter
 {
   /** Delay before a new query is sent. */
   public static final long DEBOUNCE_MS = 400;
+  /** "Depart now" is refreshed this often while it is visible (a community server: no more than needed). */
+  public static final long AUTO_REFRESH_SECONDS = 90;
+  /** Longest pause between automatic refreshes after failures. */
+  public static final long MAX_AUTO_REFRESH_SECONDS = 600;
+  /** Data this old counts as outdated in the view. */
+  public static final long OUTDATED_SECONDS = 120;
+  /** A refresh by the user this soon after the last answer is skipped. */
+  static final long MIN_REFRESH_SECONDS = 10;
 
   public interface View
   {
@@ -158,6 +168,22 @@ public final class TransitConnectionsPresenter
   private DbOverlaySource mDbOverlay = DbOverlaySource.NONE;
   @NonNull
   private final List<DbOverlayService.Cancellable> mOverlayCalls = new ArrayList<>();
+
+  // Refreshing the running search: when the shown data came, and the attempts since then.
+  @Nullable
+  private Instant mUpdatedAt;
+  @Nullable
+  private Instant mRefreshTriedAt;
+  private boolean mRefreshing;
+  private int mFailedRefreshes;
+  @Nullable
+  private TransitError mRefreshError;
+  // Connections of earlier pages, asked for by the user: they stay although they have departed.
+  @NonNull
+  private final Set<String> mEarlierKeys = new HashSet<>();
+  // Fresh connections that wait for DB data -> the shown one with the DB data of before, to avoid flicker.
+  @NonNull
+  private final Map<TransitItinerary, TransitItinerary> mAwaitingDb = new IdentityHashMap<>();
 
   public TransitConnectionsPresenter(@NonNull TransitProviderRegistry registry, @NonNull OptionsSource options,
                                      @NonNull TransitItemFactory items, @NonNull Debouncer debouncer,
@@ -363,6 +389,185 @@ public final class TransitConnectionsPresenter
       startQuery(true);
   }
 
+  /** Refreshes the shown connections on the user's request, keeping list, selection and changes. */
+  public void refresh()
+  {
+    if (mError != null)
+    {
+      retry();
+      return;
+    }
+    // Asked again right away: there is nothing newer, do not bother the server.
+    if (!canRefresh()
+        || (mRefreshError == null && mUpdatedAt != null && secondsSince(mUpdatedAt) < MIN_REFRESH_SECONDS))
+      return;
+    mChoices.close(true);
+    sendRefresh();
+  }
+
+  /**
+   * Call regularly while the connections are visible and the app is in the foreground: "depart now" stays now. Drops
+   * departed connections and refreshes from time to time (less often after failures), but changes nothing while the
+   * user looks at other departures of a ride.
+   *
+   * @param busy the user is moving something, e.g. dragging the sheet.
+   */
+  public void onTick(boolean busy)
+  {
+    if (busy || !canRefresh() || mUpdatedAt == null || mChoices.getSession() != null)
+      return;
+    dropDeparted();
+    // Also updates "as of" once the data gets old.
+    render();
+    if (mTime != null || mArriveBy)
+      return;
+    final long interval = Math.min(MAX_AUTO_REFRESH_SECONDS, AUTO_REFRESH_SECONDS << Math.min(mFailedRefreshes, 4));
+    if (secondsSince(mRefreshTriedAt != null ? mRefreshTriedAt : mUpdatedAt) >= interval)
+      sendRefresh();
+  }
+
+  private boolean canRefresh()
+  {
+    return hasQuery() && mSaved == null && mRequest != null && mError == null && !mLoading && !mRefreshing
+ && !mLoadingEarlier && !mLoadingLater;
+  }
+
+  private long secondsSince(@NonNull Instant time)
+  {
+    return mClock.now().getEpochSecond() - time.getEpochSecond();
+  }
+
+  private void sendRefresh()
+  {
+    final int generation = mGeneration;
+    mRefreshing = true;
+    mRefreshTriedAt = mClock.now();
+    render();
+    mRegistry.refreshPlan(mRequest, providerId())
+        .onSuccess(result -> {
+          if (generation == mGeneration)
+            onRefreshed(result.getValue());
+        })
+        .onFailure(error -> {
+          if (generation != mGeneration)
+            return;
+          mRefreshing = false;
+          mRefreshError = TransitError.from(error);
+          ++mFailedRefreshes;
+          dropDeparted();
+          render();
+        });
+  }
+
+  private void onRefreshed(@NonNull TransitPlan plan)
+  {
+    mRefreshing = false;
+    mRefreshError = null;
+    mFailedRefreshes = 0;
+    // The user opened the other departures of a ride or loads another page meanwhile: that is based on what is shown.
+    if (mChoices.getSession() != null || mLoadingEarlier || mLoadingLater)
+    {
+      render();
+      return;
+    }
+    for (DbOverlayService.Cancellable call : mOverlayCalls)
+      call.cancel();
+    mOverlayCalls.clear();
+    final Set<TransitItinerary> waited = Collections.newSetFromMap(new IdentityHashMap<>());
+    waited.addAll(mAwaitingDb.values());
+    mAwaitingDb.clear();
+    final boolean db = mDbOverlay.get() != null;
+
+    final TransitItinerary selected = selectedOriginal();
+    final TransitItinerary[] nowSelected = {selected};
+    final ConnectionsMerge merge = ConnectionsMerge.merge(
+        mItineraries, plan.getItineraries(),
+        old
+        -> old == selected || mChoices.getChange(old) != null || mEarlierKeys.contains(ConnectionsMerge.key(old)),
+        (old, update) -> {
+          if (mChoices.getChange(old) != null)
+            return old;
+          // Once: if DB does not answer, the next refresh shows the timetable's data.
+          if (db && hasDbData(old) && !waited.contains(old))
+          {
+            mAwaitingDb.put(update, old);
+            return old;
+          }
+          if (old == selected)
+            nowSelected[0] = update;
+          return update;
+        });
+    // The legs of the open connection are known by their index.
+    if (selected != null && nowSelected[0].getLegs().size() != selected.getLegs().size())
+      mExpandedLegs.clear();
+    mItineraries.clear();
+    mItineraries.addAll(merge.mItineraries);
+    if (indexOf(mDirect, selected) < 0)
+    {
+      mDirect.clear();
+      mDirect.addAll(plan.getDirect());
+    }
+    if (!merge.mKeepsEarlier)
+      mPreviousCursor = plan.getPreviousPageCursor();
+    if (!merge.mKeepsLater)
+      mNextCursor = plan.getNextPageCursor();
+    reselect(nowSelected[0]);
+    mUpdatedAt = mClock.now();
+    // Known DB data comes at once, before the list is drawn.
+    final View view = mView;
+    mView = null;
+    overlay(plan.getItineraries());
+    mView = view;
+    // The map shows the same rides already; drawing them again would move it.
+    if (mSelected >= 0)
+      mDisplayed = getSelectedItinerary();
+    render();
+  }
+
+  /** Connections of a search for now whose first vehicle is gone; the open one stays, and one is always left. */
+  private void dropDeparted()
+  {
+    if (mTime != null || mArriveBy || mChoices.getSession() != null)
+      return;
+    final Instant now = mClock.now();
+    final TransitItinerary selected = selectedOriginal();
+    final List<TransitItinerary> left = new ArrayList<>();
+    for (TransitItinerary itinerary : mItineraries)
+    {
+      final Instant departure = ConnectionsMerge.departure(itinerary);
+      if (itinerary == selected || departure == null || !departure.isBefore(now)
+          || mChoices.getChange(itinerary) != null || mEarlierKeys.contains(ConnectionsMerge.key(itinerary)))
+        left.add(itinerary);
+    }
+    if (left.isEmpty() || left.size() == mItineraries.size())
+      return;
+    mItineraries.clear();
+    mItineraries.addAll(left);
+    reselect(selected);
+  }
+
+  private static boolean hasDbData(@NonNull TransitItinerary itinerary)
+  {
+    for (TransitLeg leg : itinerary.getLegs())
+      if (leg.getRealtimeSource() != null)
+        return true;
+    return false;
+  }
+
+  /** The selected connection as it was found, null in the list. */
+  @Nullable
+  private TransitItinerary selectedOriginal()
+  {
+    final List<TransitItinerary> all = getAllItineraries();
+    return mSelected >= 0 && mSelected < all.size() ? all.get(mSelected) : null;
+  }
+
+  private void reselect(@Nullable TransitItinerary selected)
+  {
+    if (selected != null)
+      mSelected = indexOf(getAllItineraries(), selected);
+  }
+
   /** Explicit retry after an error: repeats the failed query or page. */
   public void retry()
   {
@@ -399,6 +604,8 @@ public final class TransitConnectionsPresenter
           final TransitPlan plan = result.getValue();
           mPreviousCursor = plan.getPreviousPageCursor();
           final List<TransitItinerary> earlier = newItineraries(plan.getItineraries());
+          for (TransitItinerary itinerary : earlier)
+            mEarlierKeys.add(ConnectionsMerge.key(itinerary));
           mItineraries.addAll(0, earlier);
           // The user may have opened a connection meanwhile.
           if (mSelected >= 0)
@@ -616,6 +823,13 @@ public final class TransitConnectionsPresenter
         label(mFromName), label(mToName), mSaved == null && TransitDateRange.isFarAhead(mTime, now));
     state.mAlternatives = mSaved == null ? alternatives(all, detail) : null;
     state.mCanChooseAlternatives = mSaved == null;
+    if (mSaved == null && mUpdatedAt != null)
+    {
+      state.mUpdatedAt = mItems.getFormatter().formatDeviceTime(mUpdatedAt);
+      state.mOutdated = mRefreshError != null || secondsSince(mUpdatedAt) >= OUTDATED_SECONDS;
+      state.mRefreshError = mRefreshError;
+      state.mRefreshing = mRefreshing;
+    }
     return state;
   }
 
@@ -683,6 +897,7 @@ public final class TransitConnectionsPresenter
       return;
     final TransitPlan plan = result.getValue();
     mLoading = false;
+    mUpdatedAt = mClock.now();
     mProvider = result.getProvider();
     mItineraries.addAll(plan.getItineraries());
     mDirect.addAll(plan.getDirect());
@@ -710,6 +925,13 @@ public final class TransitConnectionsPresenter
     for (DbOverlayService.Cancellable call : mOverlayCalls)
       call.cancel();
     mOverlayCalls.clear();
+    mAwaitingDb.clear();
+    mEarlierKeys.clear();
+    mUpdatedAt = null;
+    mRefreshTriedAt = null;
+    mRefreshing = false;
+    mRefreshError = null;
+    mFailedRefreshes = 0;
     mChoices.reset();
     mItineraries.clear();
     mDirect.clear();
@@ -741,6 +963,10 @@ public final class TransitConnectionsPresenter
    */
   private void replace(@NonNull TransitItinerary original, @NonNull TransitItinerary overlaid)
   {
+    // After a refresh, the connection with the DB data of before is shown until now.
+    final TransitItinerary shown = mAwaitingDb.remove(original);
+    if (shown != null)
+      original = shown;
     final int index = indexOf(mItineraries, original);
     if (index < 0)
       return;
@@ -749,12 +975,14 @@ public final class TransitConnectionsPresenter
     if (mChoices.getChange(original) != null || (session != null && session.getKey().equals(key)))
       return;
     mItineraries.set(index, overlaid);
-    if (index == mSelected && mSaved == null)
+    if (shown != null && index == mSelected)
+      mDisplayed = mChoices.current(overlaid);
+    else if (index == mSelected && mSaved == null)
       display(mChoices.current(overlaid));
     render();
   }
 
-  private static int indexOf(@NonNull List<TransitItinerary> list, @NonNull TransitItinerary itinerary)
+  private static int indexOf(@NonNull List<TransitItinerary> list, @Nullable TransitItinerary itinerary)
   {
     for (int i = 0; i < list.size(); ++i)
       if (list.get(i) == itinerary)
