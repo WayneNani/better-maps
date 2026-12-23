@@ -57,21 +57,24 @@ struct EvPlanningApi::Route
   std::vector<m2::PointD> m_subrouteEndPoints;
   double m_passedM = 0.0;
   m2::PointD m_startPoint;
+  // Only for Plan().
   std::shared_ptr<search::RouteCorridor const> m_corridor;
   std::shared_ptr<routing::NumMwmIds> m_numMwmIds;
 
   // Points ahead of the current position, distances and times from it.
-  std::vector<ev::RoutePoint> MakePoints(DataSource const & dataSource) const
+  std::vector<ev::RoutePoint> MakePoints(DataSource const & dataSource, ev::RouteAltitudesCache & altitudesCache) const
   {
     auto const numMwmIds = m_numMwmIds;
-    ev::SegmentAltitudes altitudes(dataSource, [&dataSource, numMwmIds](routing::NumMwmId id)
+    auto const getMwmId = [&dataSource, numMwmIds](routing::NumMwmId id)
     {
       if (!numMwmIds->ContainsFileForMwm(id))
         return MwmSet::MwmId();
       return dataSource.GetMwmIdByCountryFile(numMwmIds->GetFile(id));
-    });
-    auto const all = ev::MakeRoutePoints(m_segments, [&altitudes](routing::RouteSegment const & s)
-    { return altitudes.GetEndAltitudeM(s.GetSegment()); });
+    };
+    ev::SegmentAltitudes altitudes(dataSource, getMwmId);
+    auto const all = ev::MakeRoutePoints(
+        m_segments, altitudesCache.Get(m_segments, getMwmId, [&altitudes](routing::Segment const & segment)
+    { return altitudes.GetEndAltitudeM(segment); }));
 
     std::vector<ev::RoutePoint> ahead;
     for (size_t i = 0; i < all.size(); ++i)
@@ -111,6 +114,7 @@ EvPlanningApi::EvPlanningApi(DataSource const & dataSource, search::Engine & sea
   , m_searchEngine(searchEngine)
   , m_routingManager(routingManager)
   , m_registerCountryFiles(std::move(registerCountryFiles))
+  , m_altitudesCache(std::make_shared<ev::RouteAltitudesCache>())
   , m_currentRequest(std::make_shared<std::atomic<uint64_t>>(0))
 {}
 
@@ -142,10 +146,6 @@ std::shared_ptr<EvPlanningApi::Route> EvPlanningApi::GetRoute() const
                                              : it->GetJunction().GetPoint());
   }
 
-  route->m_corridor = m_routingManager.MakeSearchCorridor(ev::kStationCorridorHalfWidthM);
-  if (!route->m_corridor || route->m_corridor->IsEmpty())
-    return nullptr;
-
   route->m_numMwmIds = std::make_shared<routing::NumMwmIds>();
   m_registerCountryFiles(route->m_numMwmIds);
   return route;
@@ -174,7 +174,9 @@ void EvPlanningApi::Plan(std::string const & profileJson, std::string const & op
   }
 
   auto const route = GetRoute();
-  if (!route)
+  if (route)
+    route->m_corridor = m_routingManager.MakeSearchCorridor(ev::kStationCorridorHalfWidthM);
+  if (!route || !route->m_corridor || route->m_corridor->IsEmpty())
   {
     onResult(kNoRouteJson);
     return;
@@ -186,6 +188,7 @@ void EvPlanningApi::Plan(std::string const & profileJson, std::string const & op
   auto const timer = std::make_shared<base::Timer>();
   auto current = m_currentRequest;
   auto statusProvider = m_statusProvider;
+  auto altitudesCache = m_altitudesCache;
   auto & dataSource = m_dataSource;
   auto & routingManager = m_routingManager;
   auto detourDelegate = std::make_shared<routing::RouterDelegate>();
@@ -220,7 +223,8 @@ void EvPlanningApi::Plan(std::string const & profileJson, std::string const & op
         for (size_t i = 0; i < stations.size() && i < statuses.size(); ++i)
           stations[i].m_status = statuses[i];
       }
-      auto const energy = ev::ComputeRouteEnergy(ev::EnergyModel(profile), route->MakePoints(dataSource));
+      auto const energy =
+          ev::ComputeRouteEnergy(ev::EnergyModel(profile), route->MakePoints(dataSource, *altitudesCache));
       ev::AmenityFinder finder(dataSource);
       // Motorway services of the other carriageway for the estimates of the detours.
       ev::ServicesFinder services(dataSource);
@@ -290,7 +294,8 @@ std::string EvPlanningApi::Evaluate(std::string const & profileJson, std::string
     stops.push_back(std::move(target));
   }
 
-  auto const energy = ev::ComputeRouteEnergy(ev::EnergyModel(*profile), route->MakePoints(m_dataSource));
+  auto const energy =
+      ev::ComputeRouteEnergy(ev::EnergyModel(*profile), route->MakePoints(m_dataSource, *m_altitudesCache));
   auto plan = ev::EvaluateStopsAdjusting(*profile, energy, std::move(stops), *options);
   ev::AddLongerVariants(*profile, energy, *options, plan);
   return ev::ToJson(plan);

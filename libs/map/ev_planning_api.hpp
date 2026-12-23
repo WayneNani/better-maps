@@ -16,6 +16,11 @@
 class DataSource;
 class RoutingManager;
 
+namespace ev
+{
+class RouteAltitudesCache;
+}  // namespace ev
+
 namespace routing
 {
 class NumMwmIds;
@@ -73,6 +78,8 @@ private:
   RoutingManager & m_routingManager;
   RegisterCountryFilesFn m_registerCountryFiles;
   std::shared_ptr<ev::ChargerStatusProvider> m_statusProvider;
+  // Filled by Plan() in the background, so that Evaluate() does not have to read the whole route from the maps.
+  std::shared_ptr<ev::RouteAltitudesCache> m_altitudesCache;
 
   // Identifies the current Plan() call, tasks of earlier calls stop.
   std::shared_ptr<std::atomic<uint64_t>> m_currentRequest;

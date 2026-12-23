@@ -408,6 +408,25 @@ int main(int argc, char * argv[])
     }
   }
 
+  // What EvPlanningApi::Evaluate() needs from the route: with the altitudes from the maps, and from the cache.
+  vector<double> evaluateMapsMs, evaluateCacheMs;
+  auto const getMwmId = [&](routing::NumMwmId id)
+  { return dataSource.GetMwmIdByCountryFile(numMwmIds->GetFile(id)); };
+  for (int run = 0; run < max(FLAGS_repeat, 1); ++run)
+  {
+    ev::RouteAltitudesCache cache;
+    for (auto * times : {&evaluateMapsMs, &evaluateCacheMs})
+    {
+      base::Timer step;
+      ev::SegmentAltitudes altitudes(dataSource, getMwmId);
+      auto const points = ev::MakeRoutePoints(
+          route.m_segments, cache.Get(route.m_segments, getMwmId, [&](routing::Segment const & segment)
+      { return altitudes.GetEndAltitudeM(segment); }));
+      ev::ComputeRouteEnergy(ev::EnergyModel(profile), points);
+      times->push_back(step.ElapsedMilliseconds());
+    }
+  }
+
   auto const stats = [](string const & name, vector<double> v)
   {
     sort(v.begin(), v.end());
@@ -416,6 +435,8 @@ int main(int argc, char * argv[])
   cout << endl << "Planning time (" << max(FLAGS_repeat, 1) << " runs, the first without caches):" << endl;
   cout << fixed << setprecision(0);
   stats("altitudes and energy", altitudesMs);
+  stats("  altitudes read from the maps", evaluateMapsMs);
+  stats("  altitudes cached", evaluateCacheMs);
   stats("search for stations", searchMs);
   stats("station data", candidatesMs);
   stats("planner with alternatives and amenities", plannerMs);
