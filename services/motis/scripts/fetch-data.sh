@@ -21,7 +21,7 @@ verify_download() { # <file> <name> <effective url>
     *.osm.pbf)
       # Geofabrik publishes <file>.md5 next to every extract; the effective URL is the dated file.
       local md5
-      md5="$(curl -fsSL -A "$MOTIS_USER_AGENT" "$url.md5" | awk '{print $1}')" || die "$name: no MD5 at $url.md5"
+      md5="$(curl -fsSL --retry 3 --connect-timeout 20 --max-time 30 -A "$MOTIS_USER_AGENT" "$url.md5" | awk '{print $1}')" || die "$name: no MD5 at $url.md5"
       echo "$md5  $file" | md5sum -c --status - || die "$name: MD5 mismatch"
       log "$name: MD5 ok ($md5)"
       ;;
@@ -40,7 +40,8 @@ verify_download() { # <file> <name> <effective url>
 fetch() { # <name> <url>
   local name="$1" url="$2"
   local dst="$MOTIS_INPUT_DIR/$name" tmp="$MOTIS_INPUT_DIR/.$name.part" etag="$MOTIS_INPUT_DIR/$name.etag"
-  local args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 -A "$MOTIS_USER_AGENT"
+  local args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --speed-limit 10240 --speed-time 120
+              -A "$MOTIS_USER_AGENT"
               --max-filesize "$MAX_FILESIZE" -R -o "$tmp" --etag-save "$tmp.etag"
               -w '%{http_code} %{url_effective} %{size_download}')
   if [[ -f "$dst" ]]; then

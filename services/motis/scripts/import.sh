@@ -57,8 +57,7 @@ sha256sum "$MOTIS_CONFIG" | awk '{print $1 "  config.yml"}' >>"$next/inputs.sha2
 # Restart the server only if it currently serves this profile.
 was_running=false
 for c in $(podman_cmd ps --filter name=bettermaps-motis_motis --format '{{.Names}}'); do
-  if podman_cmd inspect "$c" --format '{{range .Mounts}}{{.Source}} {{end}}' |
-      grep -qF "$MOTIS_PROFILE_DIR/data "; then
+  if [[ "$(podman_cmd inspect "$c" --format '{{range .Mounts}}{{.Source}} {{end}}')" == *"$MOTIS_PROFILE_DIR/data "* ]]; then
     was_running=true
   fi
 done

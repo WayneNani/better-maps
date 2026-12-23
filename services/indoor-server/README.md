@@ -194,6 +194,7 @@ anbietet, sonst entpackt; starkes ETag (Hash des unkomprimierten JSON), `304` be
 
 Fehler als `{"error": "<code>"}`: `400` (`bad_request`), `401` (`unauthorized`), `404` (`not_found`), `405`
 (`method_not_allowed`), `429` (`rate_limited`, mit `Retry-After`). `GET /healthz` antwortet `ok` (ohne Token).
+`GET /readyz` (ohne Token) antwortet `200 ok`, wenn Gebäude geladen sind, sonst `503 no_data` (Ergebnis gilt 30 s).
 
 ## Datenaufbereitung
 
@@ -302,7 +303,9 @@ systemctl --user enable --now bettermaps-indoor-update.timer
 ```
 
 `scripts/update.sh` lädt die Extrakte (ETag/Last-Modified, MD5-Prüfung), importiert in `data.next` und tauscht erst
-nach Erfolg; ein laufendes Gateway wird mit den neuen Daten neu gestartet. Weil `import.sh` die Extrakte nach dem
+nach Erfolg; ein laufendes Gateway wird mit den neuen Daten neu gestartet und über `/readyz` gefragt
+(`INDOOR_VERIFY_URL`, leer = keine Prüfung), ob es damit Gebäude ausliefert, sonst kommen die alten Daten zurück (die neuen
+liegen dann in `data.failed`). Ein Abbruch per Signal lässt die alten Daten in Betrieb. Weil `import.sh` die Extrakte nach dem
 Import löscht (`INDOOR_KEEP_PBF=1` behält sie), lädt jedes Update sie neu (Hessen + NRW ≈ 1,2 GB); Geofabrik
 veröffentlicht ohnehin täglich neue Extrakte, so dass wöchentlich fast immer etwas Neues da ist.
 
@@ -316,6 +319,7 @@ bettermaps-indoor.service`; für den Start ohne Anmeldung `loginctl enable-linge
 ```sh
 tools/better-maps/bm.sh go-test services/indoor-server     # go vet + go test -race -cover
 scripts/check-export.sh                                    # osmium-Export des Beispiels unverändert?
+scripts/tests/scripts_test.sh                              # Import, Austausch und Abbruch (mit Stubs)
 ```
 
 Abgedeckt: Etagen-Werte (Listen, Bereiche, Kommas, Fehler), Klassifizierung, Cluster, Teilen, Anhängen,

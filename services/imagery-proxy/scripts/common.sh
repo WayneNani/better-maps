@@ -1,5 +1,6 @@
 # Shared settings for the imagery-proxy scripts. Source this file, do not run it.
 # All values can be overridden through the environment.
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this file
 
 IMAGERY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

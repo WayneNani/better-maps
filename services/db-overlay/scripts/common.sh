@@ -1,5 +1,6 @@
 # Shared settings for the db-overlay scripts. Source this file, do not run it.
 # All values can be overridden through the environment.
+# shellcheck shell=bash disable=SC2034 # the variables are used by the scripts that source this file
 
 DBO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -11,7 +12,8 @@ export DBO_MEMORY="${DBO_MEMORY:-128m}"
 # Token hashes of the devices (scripts/new-token.sh adds lines). Outside the repo, readable only by you. The
 # container mounts the directory (file name "tokens").
 export DBO_TOKENS_FILE="${DBO_TOKENS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/bettermaps-db-overlay/tokens}"
-export DBO_TOKENS_DIR="$(dirname "$DBO_TOKENS_FILE")"
+DBO_TOKENS_DIR="$(dirname "$DBO_TOKENS_FILE")"
+export DBO_TOKENS_DIR
 export DBO_RATE_PER_MINUTE="${DBO_RATE_PER_MINUTE:-120}"
 export DBO_RATE_BURST="${DBO_RATE_BURST:-60}"
 # Requests to DB, all devices together (see README "Höflichkeit").

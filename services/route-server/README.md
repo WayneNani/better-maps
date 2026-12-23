@@ -128,7 +128,8 @@ Antwort (`gzip`, wenn der Client es anbietet):
 Fehler als `{"error": "<code>"}`: `400` (`bad_request`, `point_count`, `bad_point`), `401` (`unauthorized`),
 `404` (`no_route`), `405`, `413` (`too_large`), `415`, `422` (`no_segment`: Punkt nicht in Straßennähe),
 `429` (`rate_limited`), `502` (`backend_error`), `503` (`overloaded`). `GET /healthz` antwortet `ok` (ohne Token,
-ohne Informationen).
+ohne Informationen), solange das Gateway läuft. `GET /readyz` (ebenso ohne Token) lässt OSRM eine kleine feste Route
+rechnen und antwortet `200 ok` oder `503 osrm`; das Ergebnis gilt 30 s, häufigeres Fragen belastet OSRM also nicht.
 
 ## Wie die App die Serverroute nutzt
 
@@ -196,7 +197,8 @@ OSRM_EXTRACT=europe/germany scripts/install-data.sh /var/tmp/osrm-germany
 `install-data.sh` prüft Region, OSRM-Version und Vollständigkeit (`import-stats.txt`, das `import.sh` seit dem
 25.11.2026 mit in `data/` legt), tauscht die Daten wie `import.sh` aus und startet den Server neu
 (`ROUTE_RESTART_CMD` bzw. `run.sh`). Das Quellverzeichnis ist danach weg. Eine fehlgeschlagene Prüfung lässt die
-ausgelieferten Daten unverändert.
+ausgelieferten Daten unverändert; rechnet der Server mit den neuen Daten keine Route, kommen die alten zurück (siehe
+„Austausch der Daten“).
 
 ## Wöchentliches Update
 
@@ -210,12 +212,29 @@ systemctl --user enable --now bettermaps-route-update.timer
 
 `scripts/update.sh` lädt den Extrakt nur bei Änderungen (ETag/Last-Modified, MD5-Prüfung), importiert in
 `data.next` und tauscht erst nach Erfolg; ein laufender Server wird mit den neuen Daten neu gestartet. Während des
-Imports liegen alte und neue Daten nebeneinander.
+Imports liegen alte und neue Daten nebeneinander. Hängende Downloads (2 min unter 10 kB/s) werden abgebrochen und
+wiederholt.
+
+### Austausch der Daten
+
+Nach dem Neustart mit den neuen Daten fragen `import.sh` und `install-data.sh` das Gateway (`ROUTE_VERIFY_URL`, Standard
+`http://127.0.0.1:$ROUTE_PORT/readyz`), ob OSRM damit rechnet, und löschen erst dann die alten:
+
+- Antwortet es bis `ROUTE_VERIFY_TIMEOUT` (300 s) nur mit `503` oder scheitert der Neustart, kommen die alten Daten zurück,
+  der Server startet wieder damit, und das Skript endet mit Fehler. Die neuen Daten bleiben zur Ansicht in `data.failed`.
+- Ist das Gateway nicht zu erreichen (oder zu alt für `/readyz`), gelten die neuen Daten mit einer Warnung als
+  übernommen, die alten bleiben in `data.prev`. `ROUTE_VERIFY_URL=""` schaltet die Prüfung ab.
+- Der nächste Import löscht `data.failed` und `data.prev`, bevor er den freien Platz prüft.
+- Wird der Import abgebrochen (`SIGTERM`, `SIGINT`, z. B. `systemctl stop`), entfernt er seinen Container und startet einen
+  mit `ROUTE_STOP_CMD` angehaltenen Server wieder mit den alten Daten.
+
+Die Prüfung beginnt 35 s nach dem Neustart (`ROUTE_VERIFY_DELAY`), weil das Gateway sein Ergebnis 30 s behält.
 
 ## Tests
 
 ```sh
 tools/better-maps/bm.sh go-test services/route-server     # go vet + go test -race
+scripts/tests/scripts_test.sh                             # Import, Austausch, Abbruch, Download (mit Stubs)
 ```
 
 Abgedeckt: Token-Datei und -Prüfung, Ratenlimits, Eingabeprüfung, Abbildung der OSRM-Antworten (mit

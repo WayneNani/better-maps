@@ -60,3 +60,24 @@ jobs:
 
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  scripts:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: services
+
+      - name: shellcheck
+        run: shellcheck --severity=warning -x -P SCRIPTDIR ./*/scripts/*.sh ./*/scripts/tests/*.sh
+
+      - name: Tests of the import scripts (stubs, no containers)
+        run: |
+          route-server/scripts/tests/scripts_test.sh
+          indoor-server/scripts/tests/scripts_test.sh

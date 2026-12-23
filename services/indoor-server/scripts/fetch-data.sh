@@ -55,8 +55,8 @@ fetch_one() { # <geofabrik path>
 
   # Geofabrik publishes <file>.md5 next to every extract; the effective URL is the mirror's file.
   local md5
-  md5="$(curl -fsSL --max-time 30 -A "$INDOOR_USER_AGENT" "$eff.md5" 2>/dev/null ||
-         curl -fsSL --max-time 30 -A "$INDOOR_USER_AGENT" "$url.md5")" ||
+  local md5_args=(-fsSL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 30 -A "$INDOOR_USER_AGENT")
+  md5="$(curl "${md5_args[@]}" "$eff.md5" 2>/dev/null || curl "${md5_args[@]}" "$url.md5")" ||
     { rm -f "$tmp" "$tmp.etag"; die "$name: no MD5 published"; }
   echo "${md5%% *}  $tmp" | md5sum -c --status - || { rm -f "$tmp" "$tmp.etag"; die "$name: MD5 mismatch"; }
   log "$name: MD5 ok"
