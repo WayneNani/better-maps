@@ -2,6 +2,7 @@
 
 #include "traffxml/traffxml_tests/traff_test_support.hpp"
 
+#include "traffxml/traff_model_xml.hpp"
 #include "traffxml/traff_source.hpp"
 
 #include "indexer/data_source.hpp"
@@ -10,8 +11,17 @@
 #include "platform/local_country_file.hpp"
 
 #include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <thread>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace traff_source_tests
 {
@@ -79,6 +89,39 @@ UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_SubscribeDeliversFeed)
   TEST(m_source.GetAvailability() == TraffSource::Availability::IsAvailable, ());
   TEST(!m_source.IsPollNeeded(), ());
   TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + minutes(5)), ());
+}
+
+// Only the answer to a new subscription has all messages, and only if the service covers the whole area.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_FullFeed)
+{
+  Subscribe("sub1");
+  auto fullFeeds = m_manager.GetFullFeeds();
+  TEST_EQUAL(fullFeeds.size(), 1, ());
+  TEST(!fullFeeds[0].m_origin.empty(), ());
+  TEST(fullFeeds[0].m_messageIds == std::unordered_set<std::string>({"test:sub1"}), ());
+  TEST_EQUAL(fullFeeds[0].m_area, std::vector<m2::RectD>({m_mwmId.GetInfo()->m_bordersRect}), ());
+  TEST_EQUAL(m_manager.GetFeeds()[0][0].m_origin, fullFeeds[0].m_origin, ());
+
+  auto const feed = MakeMessageXml("test:1", kCongestion);
+  m_source.QueueResponse(MakeResponseXml("OK", "", feed));
+  m_source.Poll();
+  m_source.RunPendingTasks();
+  m_source.QueueResponse(MakeResponseXml("OK", "", feed));
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetOperation(2), "SUBSCRIPTION_CHANGE", ());
+  TEST_EQUAL(m_manager.GetFeeds().size(), 3, ());
+  TEST_EQUAL(m_manager.GetFeeds()[1][0].m_origin, fullFeeds[0].m_origin, ());
+  TEST_EQUAL(m_manager.GetFullFeeds().size(), 1, ());
+
+  // A new subscription, but the service does not cover all of the area.
+  m_source.QueueResponse(MakeResponseXml("OK"));
+  m_source.Unsubscribe();
+  m_source.QueueResponse(MakeResponseXml("PARTIALLY_COVERED", R"(subscription_id="sub2")", feed));
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_manager.GetFeeds().size(), 4, ());
+  TEST_EQUAL(m_manager.GetFullFeeds().size(), 1, ());
 }
 
 UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_SubscribeWithoutFeedPollsImmediately)
@@ -273,7 +316,7 @@ UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_RetrySubscribeAfterTranspor
   TEST(m_source.GetAvailability() == TraffSource::Availability::Error, ());
   // do not retry immediately
   TEST(!m_source.IsPollNeeded(), ());
-  TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + minutes(5)), ());
+  TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + seconds(30)), ());
 
   m_source.ExpireNextRequestTime();
   TEST(m_source.IsPollNeeded(), ());
@@ -323,9 +366,212 @@ UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_PollErrorIsRetried)
   m_source.RunPendingTasks();
 
   TEST(m_source.GetAvailability() == TraffSource::Availability::Error, ());
-  // subscription is kept, poll is retried at the next opportunity
+  // subscription is kept, poll is retried, but not immediately
   TEST_EQUAL(m_source.GetSubscriptionId(), "sub1", ());
-  TEST(m_source.IsPollNeeded(), ());
+  TEST(!m_source.IsPollNeeded(), ());
+}
+
+// The service may be down or overloaded: wait longer after each failure, until there is a successful response.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_RetryIntervalGrows)
+{
+  Subscribe("sub1");
+  for (auto const expected : {seconds(30), seconds(60), seconds(120), seconds(240), seconds(300), seconds(300)})
+  {
+    m_source.ExpireNextRequestTime();
+    m_source.QueueTransportError();
+    m_source.Poll();
+    m_source.RunPendingTasks();
+    TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + expected), (expected.count()));
+  }
+
+  m_source.QueueResponse(MakeResponseXml("OK"));
+  m_source.Poll();
+  m_source.RunPendingTasks();
+  TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + minutes(5)), ());
+
+  m_source.QueueTransportError();
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST(IsAbout(m_source.GetNextRequestTime(), steady_clock::now() + seconds(30)), ());
+}
+
+// The manager checks more often than a slow service responds.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_NoSecondPollWhilePending)
+{
+  Subscribe("sub1");
+  m_source.ExpireNextRequestTime();
+  m_source.Poll();
+  TEST(!m_source.IsPollNeeded(), ());
+}
+
+// If the change does not get through, the service keeps sending messages for the previous region.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_FailedChangeIsRepeated)
+{
+  Subscribe("sub1");
+  m_source.QueueTransportError();
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST(!m_source.IsPollNeeded(), ());
+
+  m_source.QueueResponse(MakeResponseXml("OK", "", MakeMessageXml("test:changed", kCongestion)));
+  m_source.Poll();
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetOperation(2), "SUBSCRIPTION_CHANGE", ());
+
+  m_source.QueueResponse(MakeResponseXml("OK"));
+  m_source.Poll();
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetOperation(3), "POLL", ());
+}
+
+// A service which hands out subscriptions but does not know them must not be asked in a loop.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_UnknownSubscriptionDoesNotLoop)
+{
+  for (int i = 0; i < 10; ++i)
+  {
+    // no feed in the response, the source polls right away
+    m_source.QueueResponse(MakeResponseXml("OK", R"(subscription_id="sub1")"));
+    m_source.QueueResponse(MakeResponseXml("SUBSCRIPTION_UNKNOWN"));
+  }
+  m_source.SubscribeOrChangeSubscription(m_mwms);
+  m_source.RunPendingTasks();
+  TEST_EQUAL(m_source.GetRequests().size(), 4, ());
+  TEST_EQUAL(m_source.GetSubscriptionId(), "", ());
+  TEST(!m_source.IsPollNeeded(), ());
+}
+
+// Changing the server or its token replaces the source while requests are in flight.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_ResponseAfterDestruction)
+{
+  auto source = std::make_unique<ScriptedHttpTraffSource>(m_manager);
+  auto const service = source->GetService();
+  source->QueueResponse(MakeResponseXml("OK", R"(subscription_id="old")", MakeMessageXml("test:1", kCongestion)));
+  source->SubscribeOrChangeSubscription(m_mwms);
+  source->RunPendingTasks();
+  TEST_EQUAL(m_manager.GetFeeds().size(), 1, ());
+
+  source->QueueResponse(MakeResponseXml("OK", "", MakeMessageXml("test:late", kCongestion)));
+  source->Poll();
+  source->SubscribeOrChangeSubscription(m_mwms);
+  source->QueueResponse(MakeResponseXml("SUBSCRIPTION_UNKNOWN"));
+  source->Close();
+  source->QueueResponse(MakeResponseXml("OK"));
+  source.reset();
+
+  TEST_EQUAL(service->RunPendingTasks(), 3, ());
+  // the messages of the old server do not reach the manager, and there is no new subscription
+  TEST_EQUAL(m_manager.GetFeeds().size(), 1, ());
+  TEST_EQUAL(service->m_requests.size(), 4, ());
+  TEST_EQUAL(traffxml_tests::GetRootAttribute(service->m_requests.back(), "operation"), "UNSUBSCRIBE", ());
+}
+
+// Nobody else would cancel a subscription which is established after the source was closed.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_LateSubscriptionIsCancelled)
+{
+  auto source = std::make_unique<ScriptedHttpTraffSource>(m_manager);
+  auto const service = source->GetService();
+  source->QueueResponse(MakeResponseXml("OK", R"(subscription_id="late")", MakeMessageXml("test:late", kCongestion)));
+  source->QueueResponse(MakeResponseXml("OK"));
+  source->SubscribeOrChangeSubscription(m_mwms);
+  source->Close();
+  source.reset();
+
+  TEST_EQUAL(service->RunPendingTasks(), 1, ());
+  TEST(m_manager.GetFeeds().empty(), ());
+  TEST_EQUAL(service->m_requests.size(), 2, ());
+  TEST_EQUAL(traffxml_tests::GetRootAttribute(service->m_requests[1], "operation"), "UNSUBSCRIBE", ());
+  TEST_EQUAL(traffxml_tests::GetRootAttribute(service->m_requests[1], "subscription_id"), "late", ());
+}
+
+// An exception must neither leave the thread nor block the source forever.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_ExceptionInRequest)
+{
+  class ThrowingSource : public ScriptedHttpTraffSource
+  {
+  public:
+    using ScriptedHttpTraffSource::ScriptedHttpTraffSource;
+
+  protected:
+    PostFn GetPostFn() const override
+    {
+      return [](std::string const &) -> traffxml::TraffResponse { throw std::out_of_range("stoi"); };
+    }
+  };
+
+  ThrowingSource source(m_manager);
+  for (int i = 0; i < 2; ++i)
+  {
+    source.SubscribeOrChangeSubscription(m_mwms);
+    TEST_EQUAL(source.RunPendingTasks(), 1, ());
+    TEST(source.GetAvailability() == TraffSource::Availability::Error, ());
+    TEST(!source.IsPollNeeded(), ());
+  }
+}
+
+// Real threads: sources are replaced while their requests are answered. Run with a sanitizer to be sure.
+UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_ReplaceWhileRequestsAreInFlight)
+{
+  struct Counter
+  {
+    std::mutex m_mutex;
+    std::condition_variable m_condition;
+    int m_running = 0;
+  };
+
+  class ThreadedSource : public traffxml::HttpTraffSource
+  {
+  public:
+    ThreadedSource(traffxml::TraffSourceManager & manager, std::shared_ptr<Counter> counter)
+      : HttpTraffSource(manager, "http://traff.invalid/")
+      , m_counter(std::move(counter))
+    {}
+
+  protected:
+    PostFn GetPostFn() const override
+    {
+      return [](std::string const & data)
+      {
+        std::this_thread::sleep_for(microseconds(200));
+        if (traffxml_tests::GetRootAttribute(data, "operation") == "SUBSCRIBE")
+          return traffxml::ParseResponse(MakeResponseXml("OK", R"(subscription_id="1" timeout="60")"));
+        return traffxml::ParseResponse(MakeResponseXml("OK", "", MakeMessageXml("test", kCongestion)));
+      };
+    }
+
+    void RunAsync(std::function<void()> && task) override
+    {
+      {
+        std::lock_guard<std::mutex> lock(m_counter->m_mutex);
+        ++m_counter->m_running;
+      }
+      std::thread([counter = m_counter, task = std::move(task)]
+      {
+        task();
+        std::lock_guard<std::mutex> lock(counter->m_mutex);
+        --counter->m_running;
+        counter->m_condition.notify_all();
+      }).detach();
+    }
+
+  private:
+    std::shared_ptr<Counter> const m_counter;
+  };
+
+  auto const counter = std::make_shared<Counter>();
+  for (int i = 0; i < 300; ++i)
+  {
+    auto source = std::make_unique<ThreadedSource>(m_manager, counter);
+    source->SubscribeOrChangeSubscription(m_mwms);
+    std::this_thread::sleep_for(microseconds(i % 10 * 100));
+    source->Poll();
+    source->Close();
+    auto const feeds = m_manager.GetFeeds().size();
+    source.reset();
+    TEST_EQUAL(m_manager.GetFeeds().size(), feeds, ());
+  }
+
+  std::unique_lock<std::mutex> lock(counter->m_mutex);
+  TEST(counter->m_condition.wait_for(lock, seconds(30), [&counter] { return counter->m_running == 0; }), ());
 }
 
 UNIT_CLASS_TEST(HttpTraffSourceTest, HttpTraffSource_ChangeSubscription)

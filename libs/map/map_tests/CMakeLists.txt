@@ -18,6 +18,7 @@ set(SRC
   search_api_tests.cpp
   elevation_info_tests.cpp
   track_statistics_tests.cpp
+  traffic_manager_tests.cpp
 )
 
 omim_add_test(${PROJECT_NAME} ${SRC} REQUIRE_QT REQUIRE_SERVER)
@@ -34,7 +35,9 @@ target_link_libraries(${PROJECT_NAME}
     kml
     map
     platform
+    platform_tests_support
     search
     search_tests_support
     storage
+    traffxml
 )

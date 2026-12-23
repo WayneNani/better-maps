@@ -1,5 +1,6 @@
 #pragma once
 
+#include "traffxml/decoded_location_cache.hpp"
 #include "traffxml/traff_model.hpp"
 
 #include "indexer/data_source.hpp"
@@ -26,7 +27,9 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
+#include <vector>
 
 namespace traffxml
 {
@@ -53,8 +56,7 @@ public:
   using CountryParentNameGetterFn = std::function<std::string(std::string const &)>;
 
   TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-               const CountryParentNameGetterFn & countryParentNameGetter,
-               std::map<std::string, traffxml::TraffMessage> & messageCache);
+               const CountryParentNameGetterFn & countryParentNameGetter);
 
   virtual ~TraffDecoder() {}
 
@@ -64,13 +66,34 @@ public:
    * This method is not guaranteed to be thread-safe. All calls to this method should either be
    * strictly limited to one designated thread, or be synchronized using an appropriate mechanism.
    *
-   * In addition to the above, this method may access the message cache which was passed to the
-   * constructor. This is not thread-safe and needs to be synchronized, unless all other operations
-   * on the message cache are guaranteed to happen on the same thread that called this method.
+   * The segments are reused if the same location was decoded before, and it is not tried again to decode a location
+   * which could not be decoded (unless there is a new map of the area).
    *
    * @param message The message to decode.
    */
   void DecodeMessage(traffxml::TraffMessage & message);
+
+  /**
+   * @brief Whether `DecodeMessage()` can answer without decoding the location, i.e. quickly.
+   *
+   * To be called on the same thread as `DecodeMessage()`.
+   */
+  bool IsLocationKnown(traffxml::TraffMessage const & message) const;
+
+  /**
+   * @brief Remembers the segments of a message which was decoded in an earlier session.
+   *
+   * To be called on the same thread as `DecodeMessage()`.
+   */
+  void RememberDecoded(traffxml::TraffMessage const & message);
+
+  /**
+   * @brief Releases map data which is kept in order to decode the next message faster.
+   *
+   * To be called on the same thread as `DecodeMessage()`, as soon as no more messages are waiting: the data takes a lot
+   * of memory, and maps which were deleted or replaced remain open until then.
+   */
+  virtual void ReleaseMapData() {}
 
 protected:
   /**
@@ -80,6 +103,11 @@ protected:
    * @param decoded Receives the decoded segments. The speed group will be `Unknown`.
    */
   virtual void DecodeLocation(traffxml::TraffMessage & message, traffxml::GlobalSimpleColoring & decoded) = 0;
+
+  /**
+   * @brief Called before a message is decoded, in order to take new maps into account.
+   */
+  virtual void UpdateMaps() {}
 
   /**
    * @brief Applies traffic impact to a decoded TraFF location.
@@ -96,11 +124,9 @@ protected:
   CountryParentNameGetterFn m_countryParentNameGetterFn;
 
   /**
-   * @brief Cache of all currently active TraFF messages.
-   *
-   * Keys are message IDs, values are messages.
+   * @brief Locations which were decoded recently, successfully or not.
    */
-  std::map<std::string, traffxml::TraffMessage> & m_messageCache;
+  DecodedLocationCache m_decodedLocations;
 
   /**
    * @brief Consolidated traffic impact of the message currently being decoded
@@ -119,8 +145,7 @@ class OpenLrV3TraffDecoder : public TraffDecoder
 {
 public:
   OpenLrV3TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                       const CountryParentNameGetterFn & countryParentNameGetter,
-                       std::map<std::string, traffxml::TraffMessage> & messageCache);
+                       const CountryParentNameGetterFn & countryParentNameGetter);
 
 protected:
   /**
@@ -442,11 +467,14 @@ public:
   };
 
   RoutingTraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                      const CountryParentNameGetterFn & countryParentNameGetter,
-                      std::map<std::string, traffxml::TraffMessage> & messageCache);
+                      const CountryParentNameGetterFn & countryParentNameGetter);
+
+  ~RoutingTraffDecoder() override;
 
   /**
    * @brief Called when a map is registered for the first time and can be used.
+   *
+   * This can happen on any thread. The map is taken into account when the next message is decoded.
    */
   void OnMapRegistered(platform::LocalCountryFile const & localFile) override;
 
@@ -456,6 +484,13 @@ public:
    * This implementation does nothing, as `NumMwmIds` does not support removal.
    */
   virtual void OnMapDeregistered(platform::LocalCountryFile const & /* localFile */) override {}
+
+  void ReleaseMapData() override;
+
+  /// How many routes were calculated in order to decode messages.
+  size_t GetCalculatedRoutesCount() const { return m_calculatedRoutes; }
+  /// The number of road graphs in memory.
+  size_t GetKeptGraphsCount() const { return m_router ? m_router->GetKeptGraphsCount() : 0; }
 
   /**
    * @brief Retrieves the `FeatureInfo` structure for a segment.
@@ -473,9 +508,9 @@ public:
    * @brief Retrieves the `FeatureInfo` structure for a segment.
    *
    * @param segment The segment for which to retrieve data.
-   * @return The `FeatureInfo` structure, or `std::nullopt` if the segment is not found.
+   * @return The `FeatureInfo` structure, or `nullptr` if the segment is not found. Valid until the next message.
    */
-  std::optional<FeatureInfo> GetFeatureInfo(routing::Segment const & segment);
+  FeatureInfo const * GetFeatureInfo(routing::Segment const & segment) const;
 
   /**
    * @brief Determines the penalty factor bases on how highway attributes match.
@@ -584,6 +619,13 @@ protected:
    * @param decoded Receives the decoded segments. The speed group will be `Unknown`.
    */
   void DecodeLocation(traffxml::TraffMessage & message, traffxml::GlobalSimpleColoring & decoded) override;
+
+  /**
+   * @brief Drops the router and what is known about locations in the area of new maps.
+   *
+   * The router has to be created again as it does not support adding maps.
+   */
+  void UpdateMaps() override;
 
   /**
    * @brief Retrieves a point of a segment from the map.
@@ -705,18 +747,17 @@ private:
                                   std::map<m2::PointD, double> & junctions);
 
   /**
-   * @brief Mutex for access to shared members.
+   * @brief Maps which were registered since the last message was decoded.
    *
-   * This is to prevent adding newly-registered maps while the router is in use.
-   *
-   * @todo As per the `MwmSet::Observer` documentation, implementations should be quick and lean,
-   * as they may be called from any thread. Locking a mutex may be in conflict with this, as it may
-   * mean locking up the caller while a location is being decoded.
+   * This is the only member which is accessed by other threads than the one which decodes messages. The observer must
+   * not wait until a message is decoded.
    */
-  std::mutex m_mutex;
+  std::vector<platform::CountryFile> m_newMaps;
+  std::mutex m_newMapsMutex;
 
   std::shared_ptr<routing::NumMwmIds> m_numMwmIds = std::make_shared<routing::NumMwmIds>();
   std::unique_ptr<RoutingTraffDecoder::DecoderRouter> m_router;
+  size_t m_calculatedRoutes = 0;
   std::optional<traffxml::TraffMessage> m_message = std::nullopt;
 
   /**

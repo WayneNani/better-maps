@@ -97,9 +97,9 @@ public class TrafficSettingsFragment extends BaseXmlSettingsFragment
         // The token belongs to the server it was entered for: another origin drops it.
         if (TrafficServerSettings.get(requireContext()).onUrlChanged(newVal))
           Toast.makeText(requireContext(), R.string.traffic_http_token_removed, Toast.LENGTH_LONG).show();
-        // The token for the new URL first, so that a token never goes to a URL it is not meant for.
-        TrafficServerSettings.applyToCore(requireContext(), newVal);
-        Config.setTrafficHttpUrl(newVal);
+        // URL and token in one call, so that no request goes out with only one of them changed.
+        Config.setTrafficHttpServer(Config.getTrafficHttpEnabled(), newVal,
+                                    TrafficServerSettings.get(requireContext()).tokenFor(newVal));
       }
       new Handler(Looper.getMainLooper()).post(() -> {
         updateTrafficHttpUrlSummary();

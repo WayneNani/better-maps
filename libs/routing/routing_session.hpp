@@ -245,6 +245,8 @@ public:
   void SetTurnNotificationsLocale(std::string const & locale);
   bool AreTurnNotificationsEnabled() const;
   std::string GetTurnNotificationsLocale() const;
+  /// @returns how often the route has been rebuilt since the last call of BuildRoute(), whatever the reason.
+  int GetRebuildCountForTesting() const { return m_routingRebuildCount; }
   void SetLocaleWithJsonForTesting(std::string const & json, std::string const & locale);
 
   void EmitCloseRoutingEvent() const;
@@ -252,11 +254,9 @@ public:
   void RouteCall(RouteCallback const & callback) const;
 
   // RoutingObserver overrides:
-  void OnTrafficInfoClear() override;
+  /// Takes over the changes, and rebuilds the route (once) if it is affected.
   /// \note. This method may be called from any thread because it touches class data on gui thread.
-  void OnTrafficInfoAdded(traffic::TrafficInfo && info) override;
-  /// \note. This method may be called from any thread because it touches class data on gui thread.
-  void OnTrafficInfoRemoved(MwmSet::MwmId const & mwmId) override;
+  void OnTrafficInfoUpdated(traffic::AllMwmTrafficInfo && changes) override;
 
   // TrafficCache overrides:
   /// \note. This method may be called from any thread because it touches only data
@@ -301,6 +301,8 @@ private:
   /// RemoveRoute() removes m_route and resets route attributes (m_lastDistance, m_moveAwayCounter).
   void RemoveRoute();
   void RebuildRouteOnTrafficUpdate();
+  /// Whether a change of the traffic in these maps can make a difference for the current route.
+  bool IsRouteAffected(traffic::AllMwmTrafficInfo const & changes) const;
 
   void PassCheckpoints();
 

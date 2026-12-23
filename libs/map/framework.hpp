@@ -932,6 +932,9 @@ public:
   // request of the HTTP TraFF source; empty for none. Kept in memory only (the app stores it outside the backed-up
   // settings) and never logged. A change recreates the source if it is enabled.
   void SetTrafficHttpToken(std::string const & token);
+  // Saves and applies all settings of the TraFF server at once. Use this if more than one of them changes: with the
+  // single setters, a source with the old URL and the new token (or the other way round) would send requests first.
+  void SetTrafficHttpServer(bool enabled, std::string const & url, std::string const & token);
   // The built-in default TraFF URL (used while none is set). The token is never sent to it.
   static std::string GetTrafficHttpUrlDefault();
 

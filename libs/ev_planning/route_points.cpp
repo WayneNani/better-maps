@@ -6,6 +6,8 @@
 
 #include "geometry/point_with_altitude.hpp"
 
+#include "base/assert.hpp"
+
 #include <cmath>
 
 namespace ev
@@ -71,6 +73,48 @@ double SegmentAltitudes::GetEndAltitudeM(routing::Segment const & segment)
   return it->second[pointId];
 }
 
+std::vector<double> RouteAltitudesCache::Get(std::vector<routing::RouteSegment> const & segments,
+                                             SegmentAltitudes::MwmIdGetter const & getMwmId, Loader const & load)
+{
+  // Do not hold the mutex while loading: the UI thread must not wait for a plan in the background.
+  std::shared_ptr<Route const> last;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    last = m_lastRoute;
+  }
+
+  auto route = std::make_shared<Route>();
+  std::vector<double> altitudes;
+  altitudes.reserve(segments.size());
+  for (auto const & s : segments)
+  {
+    auto const & segment = s.GetSegment();
+    auto const numMwmId = segment.GetMwmId();
+    auto it = route->m_mwmIds.find(numMwmId);
+    if (it == route->m_mwmIds.end())
+      it = route->m_mwmIds.emplace(numMwmId, segment.IsRealSegment() ? getMwmId(numMwmId) : MwmSet::MwmId()).first;
+
+    auto const [altitude, isNew] = route->m_altitudes.try_emplace(segment, kUnknownAltitude);
+    if (isNew)
+    {
+      double const * known = nullptr;
+      if (last)
+      {
+        auto const lastMwm = last->m_mwmIds.find(numMwmId);
+        if (lastMwm != last->m_mwmIds.end() && lastMwm->second == it->second)
+          if (auto const found = last->m_altitudes.find(segment); found != last->m_altitudes.end())
+            known = &found->second;
+      }
+      altitude->second = known ? *known : load(segment);
+    }
+    altitudes.push_back(altitude->second);
+  }
+
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_lastRoute = std::move(route);
+  return altitudes;
+}
+
 double GetJunctionAltitudeM(routing::RouteSegment const & segment)
 {
   auto const altitude = segment.GetJunction().GetAltitude();
@@ -121,5 +165,12 @@ std::vector<RoutePoint> MakeRoutePoints(std::vector<routing::RouteSegment> const
     points.push_back(p);
   }
   return points;
+}
+
+std::vector<RoutePoint> MakeRoutePoints(std::vector<routing::RouteSegment> const & segments,
+                                        std::vector<double> const & altitudesM)
+{
+  CHECK_EQUAL(segments.size(), altitudesM.size(), ());
+  return MakeRoutePoints(segments, [&](routing::RouteSegment const & s) { return altitudesM[&s - segments.data()]; });
 }
 }  // namespace ev

@@ -30,6 +30,9 @@
 
 #include "traffic/traffic_cache.hpp"
 
+#include "base/exception.hpp"
+#include "base/scope_guard.hpp"
+
 #include <algorithm>
 #include <boost/algorithm/string.hpp>
 #include <vector>
@@ -58,6 +61,12 @@ auto constexpr kNumDecoderThreads = 1;
 // Timeout for the router in seconds, used by RoutingTraffDecoder
 // TODO set to a sensible value
 auto constexpr kRouterTimeoutSec = 30;
+
+/*
+ * Number of road graphs (one per map) which are kept between messages. Messages are decoded in the order of their
+ * distance, i.e. consecutive ones are mostly in the same map or a neighbour. The graph of Berlin takes about 30 MB.
+ */
+size_t constexpr kMaxKeptGraphs = 3;
 
 /*
  * Lower and upper boundary for radius around endpoint in which to search for junctions, depending
@@ -128,12 +137,10 @@ auto constexpr kTurnPenaltyFullAngle = 90.0;
 uint32_t constexpr kInvalidFeatureId = std::numeric_limits<uint32_t>::max();
 
 TraffDecoder::TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                           const CountryParentNameGetterFn & countryParentNameGetter,
-                           std::map<std::string, TraffMessage> & messageCache)
+                           const CountryParentNameGetterFn & countryParentNameGetter)
   : m_dataSource(dataSource)
   , m_countryInfoGetterFn(countryInfoGetter)
   , m_countryParentNameGetterFn(countryParentNameGetter)
-  , m_messageCache(messageCache)
 {}
 
 void TraffDecoder::ApplyTrafficImpact(traffxml::TrafficImpact & impact, traffxml::GlobalSimpleColoring & decoded)
@@ -165,6 +172,9 @@ void TraffDecoder::ApplyTrafficImpact(traffxml::TrafficImpact & impact, traffxml
        * improvements are certainly welcome.
        */
       auto const handle = m_dataSource.GetMwmHandleById(dit->first);
+      if (!handle.IsAlive())
+        // map was removed or updated since the location was decoded
+        continue;
       auto const speeds = routing::LoadMaxspeeds(handle);
 
       FeaturesLoaderGuard g(m_dataSource, dit->first);
@@ -177,13 +187,17 @@ void TraffDecoder::ApplyTrafficImpact(traffxml::TrafficImpact & impact, traffxml
         if (lastFid != cit->first.GetFid())
         {
           auto f = g.GetOriginalFeatureByIndex(cit->first.GetFid());
+          if (!f)
+            break;
           f->ResetGeometry();
           assign_range(points, f->GetPoints(FeatureType::BEST_GEOMETRY));
           lastFid = cit->first.GetFid();
           auto const speed = speeds->GetMaxspeed(cit->first.GetFid());
           speedKmPH = speed.GetSpeedKmPH(cit->first.GetDir() == traffic::TrafficInfo::RoadSegmentId::kForwardDirection);
         }
-        auto const idx = cit->first.GetIdx();
+        size_t const idx = cit->first.GetIdx();
+        if (idx + 1 >= points.size())
+          continue;
         /*
          * TODO sum of all lengths may differ from route length by up to ~6% in either direction.
          * This is partly due to the fact that route length also includes fake endings, which we are
@@ -208,7 +222,8 @@ void TraffDecoder::ApplyTrafficImpact(traffxml::TrafficImpact & impact, traffxml
     {
       // load maxspeeds once per MWM and only if needed
       auto const handle = m_dataSource.GetMwmHandleById(dit->first);
-      speeds = routing::LoadMaxspeeds(handle);
+      if (handle.IsAlive())
+        speeds = routing::LoadMaxspeeds(handle);
     }
     for (auto cit = dit->second.begin(); cit != dit->second.end(); cit++)
     {
@@ -257,61 +272,67 @@ void TraffDecoder::DecodeMessage(traffxml::TraffMessage & message)
   // Skip further processing if there is no impact
   if (!m_trafficImpact)
     return;
+  SCOPE_GUARD(resetImpact, [this] { m_trafficImpact = std::nullopt; });
 
-  traffxml::GlobalSimpleColoring decoded;
-  bool isDecoded = false;
-
-  std::vector<std::string> ids = message.m_replaces;
-  ids.insert(ids.begin(), message.m_id);
-
-  for (auto & id : ids)
+  /*
+   * Messages come from a server and the caller is a worker thread, i.e. an exception would terminate the app each time
+   * the message is received.
+   */
+  try
   {
-    auto it = m_messageCache.find(id);
-    if ((it != m_messageCache.end())
-        && !it->second.m_decoded.empty()
-        && (it->second.m_location == message.m_location))
+    UpdateMaps();
+
+    traffxml::GlobalSimpleColoring decoded;
+    if (auto known = m_decodedLocations.Find(*message.m_location, *m_trafficImpact))
     {
-      // cache already has a message with reusable location
-
-      LOG(LINFO, ("    Location for message", message.m_id, "can be reused from cache"));
-
-      std::optional<traffxml::TrafficImpact> cachedImpact = it->second.GetTrafficImpact();
-      if (cachedImpact.has_value() && cachedImpact.value() == m_trafficImpact.value())
+      decoded = std::move(known->m_decoded);
+      if (known->m_impact == *m_trafficImpact || decoded.empty())
       {
-        LOG(LINFO, ("    Impact for message", message.m_id, "unchanged, reusing cached coloring"));
-
-        // same impact, m_decoded can be reused altogether
-        message.m_decoded = it->second.m_decoded;
+        LOG(LINFO, ("    Location of message", message.m_id, decoded.empty() ? "cannot be decoded" : "is known"));
+        message.m_decoded = std::move(decoded);
         return;
       }
-      else if (!isDecoded)
-      {
-        /*
-         * populate only on first occurrence but continue searching, we might find a matching
-         * location with matching impact
-         */
-        decoded = it->second.m_decoded;
-        isDecoded = true;
-      }
+      LOG(LINFO, ("    Location of message", message.m_id, "is known, but the impact has changed"));
     }
-  }
-  if (!isDecoded)
-    DecodeLocation(message, decoded);
+    else
+    {
+      DecodeLocation(message, decoded);
+    }
 
-  if (m_trafficImpact)
-  {
     ApplyTrafficImpact(m_trafficImpact.value(), decoded);
-    std::swap(message.m_decoded, decoded);
-    m_trafficImpact = std::nullopt;
+    m_decodedLocations.Put(*message.m_location, *m_trafficImpact, decoded);
+    message.m_decoded = std::move(decoded);
   }
+  catch (std::exception const & e)
+  {
+    LOG(LWARNING, ("Cannot decode message", message.m_id, ":", e.what()));
+    message.m_decoded.clear();
+  }
+}
+
+bool TraffDecoder::IsLocationKnown(traffxml::TraffMessage const & message) const
+{
+  if (!message.m_location)
+    return true;
+  auto const impact = message.GetTrafficImpact();
+  return !impact || m_decodedLocations.Contains(*message.m_location, *impact);
+}
+
+void TraffDecoder::RememberDecoded(traffxml::TraffMessage const & message)
+{
+  if (!message.m_location || message.m_decoded.empty())
+    return;
+  // Otherwise, maps which are already registered would be considered newer than this message.
+  UpdateMaps();
+  if (auto const impact = message.GetTrafficImpact())
+    m_decodedLocations.Put(*message.m_location, *impact, message.m_decoded);
 }
 
 // Disabled for now, as the OpenLR-based decoder is slow, buggy and not well suited to the task.
 #if 0
 OpenLrV3TraffDecoder::OpenLrV3TraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                                           const CountryParentNameGetterFn & countryParentNameGetter,
-                                           std::map<std::string, TraffMessage> & messageCache)
-  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter, messageCache)
+                                           const CountryParentNameGetterFn & countryParentNameGetter)
+  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter)
   , m_openLrDecoder(dataSource, countryParentNameGetter)
 {}
 
@@ -646,8 +667,8 @@ double RoutingTraffDecoder::TraffEstimator::GetTransitionPenalty(Purpose /* purp
   if (location.m_roadClass && location.m_roadRef)
     return 0.0;
 
-  auto uInfo = m_decoder.GetFeatureInfo(u);
-  auto vInfo = m_decoder.GetFeatureInfo(v);
+  auto const * uInfo = m_decoder.GetFeatureInfo(u);
+  auto const * vInfo = m_decoder.GetFeatureInfo(v);
   if (!uInfo || !vInfo)
     return 0.0;
 
@@ -661,37 +682,37 @@ double RoutingTraffDecoder::TraffEstimator::GetTransitionPenalty(Purpose /* purp
 
   if (m_decoder.IsClosure())
   {
-    if (uInfo.value().m_isAccessRestricted || vInfo.value().m_isAccessRestricted)
+    if (uInfo->m_isAccessRestricted || vInfo->m_isAccessRestricted)
       hasClosureFeature = true;
-    else if ((uInfo.value().m_highwayType && IsConstruction(uInfo.value().m_highwayType.value()))
-        || (vInfo.value().m_highwayType && IsConstruction(vInfo.value().m_highwayType.value())))
+    else if ((uInfo->m_highwayType && IsConstruction(uInfo->m_highwayType.value()))
+        || (vInfo->m_highwayType && IsConstruction(vInfo->m_highwayType.value())))
       hasClosureFeature = true;
   }
 
   if (!hasClosureFeature && !location.m_roadClass
-      && uInfo.value().m_highwayType && vInfo.value().m_highwayType
-      && (uInfo.value().m_highwayType != vInfo.value().m_highwayType)) {
-    bool hasService = ((uInfo.value().m_highwayType.value() == routing::HighwayType::HighwayService)
-        || (vInfo.value().m_highwayType.value() == routing::HighwayType::HighwayService));
-    auto & other = (uInfo.value().m_highwayType.value() == routing::HighwayType::HighwayService)
+      && uInfo->m_highwayType && vInfo->m_highwayType
+      && (uInfo->m_highwayType != vInfo->m_highwayType)) {
+    bool hasService = ((uInfo->m_highwayType.value() == routing::HighwayType::HighwayService)
+        || (vInfo->m_highwayType.value() == routing::HighwayType::HighwayService));
+    auto const * other = (uInfo->m_highwayType.value() == routing::HighwayType::HighwayService)
         ? vInfo : uInfo;
-    bool hasMotorwayRamp = IsRamp(other.value().m_highwayType.value())
-        && ((GetRoadClass(other.value().m_highwayType.value()) == RoadClass::Motorway)
-            || (GetRoadClass(other.value().m_highwayType.value()) == RoadClass::Trunk));
+    bool hasMotorwayRamp = IsRamp(other->m_highwayType.value())
+        && ((GetRoadClass(other->m_highwayType.value()) == RoadClass::Motorway)
+            || (GetRoadClass(other->m_highwayType.value()) == RoadClass::Trunk));
     // Transitions from ramp to service and back are common at motorway rest areas, no penalty here
     if (!(hasService && hasMotorwayRamp))
-      penalty *= GetRoadClassPenalty(GetRoadClass(uInfo.value().m_highwayType.value()),
-                                     GetRoadClass(vInfo.value().m_highwayType.value()));
+      penalty *= GetRoadClassPenalty(GetRoadClass(uInfo->m_highwayType.value()),
+                                     GetRoadClass(vInfo->m_highwayType.value()));
   }
 
   if (!location.m_roadRef
-      && !(uInfo.value().m_roadShieldsNames.empty()
-          && vInfo.value().m_roadShieldsNames.empty()))
+      && !(uInfo->m_roadShieldsNames.empty()
+          && vInfo->m_roadShieldsNames.empty()))
   {
     bool hasMatch = false;
-    for (auto & uName : uInfo.value().m_roadShieldsNames)
+    for (auto const & uName : uInfo->m_roadShieldsNames)
     {
-      for (auto & vName : vInfo.value().m_roadShieldsNames)
+      for (auto const & vName : vInfo->m_roadShieldsNames)
         if (uName == vName)
         {
           hasMatch = true;
@@ -704,7 +725,7 @@ double RoutingTraffDecoder::TraffEstimator::GetTransitionPenalty(Purpose /* purp
       penalty *= hasClosureFeature ? decoder_model::kReducedAttributePenalty : decoder_model::kAttributePenalty;
   }
 
-  if (!location.m_roadName && (uInfo.value().m_name != vInfo.value().m_name))
+  if (!location.m_roadName && (uInfo->m_name != vInfo->m_name))
     penalty *= decoder_model::kReducedAttributePenalty;
 
   double uvWeight = 0.0;
@@ -722,15 +743,15 @@ double RoutingTraffDecoder::TraffEstimator::GetTransitionPenalty(Purpose /* purp
     double uWeight = 0;
     double vWeight = 0;
     size_t uStart = u.IsForward() ? 0 : u.GetSegmentIdx();
-    size_t uEnd = u.IsForward() ? u.GetSegmentIdx() : (uInfo.value().m_distances.size() - 1);
+    size_t uEnd = u.IsForward() ? u.GetSegmentIdx() : (uInfo->m_distances.size() - 1);
     size_t vStart = v.IsForward() ? v.GetSegmentIdx() : 0;
-    size_t vEnd = v.IsForward() ? (vInfo.value().m_distances.size() - 1) : v.GetSegmentIdx();
+    size_t vEnd = v.IsForward() ? (vInfo->m_distances.size() - 1) : v.GetSegmentIdx();
     for (size_t i = uStart; i <= uEnd; i++)
-      uWeight += uInfo.value().m_distances[i];
+      uWeight += uInfo->m_distances[i];
     for (size_t i = vStart; i <= vEnd; i++)
-      vWeight += vInfo.value().m_distances[i];
-    uWeight *= u.IsForward() ? uInfo.value().m_forwardPenalty : uInfo.value().m_backwardPenalty;
-    vWeight *= v.IsForward() ? vInfo.value().m_forwardPenalty : vInfo.value().m_backwardPenalty;
+      vWeight += vInfo->m_distances[i];
+    uWeight *= u.IsForward() ? uInfo->m_forwardPenalty : uInfo->m_backwardPenalty;
+    vWeight *= v.IsForward() ? vInfo->m_forwardPenalty : vInfo->m_backwardPenalty;
     uvWeight += uWeight + vWeight;
   }
 
@@ -807,7 +828,7 @@ double RoutingTraffDecoder::TraffEstimator::CalcOffroad(ms::LatLon const & from,
 double RoutingTraffDecoder::TraffEstimator::CalcSegmentWeight(routing::Segment const & segment, routing::RoadGeometry const & road, Purpose /* purpose */,
                                                               std::optional<double> const & /* weightToSegment */) const
 {
-  auto fin = m_decoder.GetFeatureInfo(segment, road);
+  auto const & fin = m_decoder.GetFeatureInfo(segment, road);
 
   if (segment.IsForward())
     return fin.m_distances[segment.GetSegmentIdx()] * fin.m_forwardPenalty;
@@ -847,12 +868,16 @@ routing::RoutingOptions RoutingTraffDecoder::DecoderRouter::GetRoutingOptions()
 }
 
 RoutingTraffDecoder::RoutingTraffDecoder(DataSource & dataSource, CountryInfoGetterFn countryInfoGetter,
-                                         const CountryParentNameGetterFn & countryParentNameGetter,
-                                         std::map<std::string, TraffMessage> & messageCache)
-  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter, messageCache)
+                                         const CountryParentNameGetterFn & countryParentNameGetter)
+  : TraffDecoder(dataSource, countryInfoGetter, countryParentNameGetter)
 {
   m_dataSource.AddObserver(*this);
   InitRouter();
+}
+
+RoutingTraffDecoder::~RoutingTraffDecoder()
+{
+  m_dataSource.RemoveObserver(*this);
 }
 
 /*
@@ -894,6 +919,8 @@ RoutingTraffDecoder::FeatureInfo & RoutingTraffDecoder::GetFeatureInfo(routing::
   auto const mwmId = m_dataSource.GetMwmIdByCountryFile(countryFile);
   FeaturesLoaderGuard g(m_dataSource, mwmId);
   auto f = g.GetOriginalFeatureByIndex(segment.GetFeatureId());
+  if (!f)
+    MYTHROW(RootException, ("No feature for", segment));
 
   fin.m_roadShieldsNames = ftypes::GetRoadShieldsNames(*f);
   if (!m_roadRef.empty())
@@ -971,13 +998,10 @@ RoutingTraffDecoder::FeatureInfo & RoutingTraffDecoder::GetFeatureInfo(routing::
   return it->second;
 }
 
-std::optional<RoutingTraffDecoder::FeatureInfo> RoutingTraffDecoder::GetFeatureInfo(routing::Segment const & segment)
+RoutingTraffDecoder::FeatureInfo const * RoutingTraffDecoder::GetFeatureInfo(routing::Segment const & segment) const
 {
-  auto it = m_featureInfoMap.find({segment.GetMwmId(), segment.GetFeatureId()});
-  if (it != m_featureInfoMap.end())
-    return it->second;
-  else
-    return std::nullopt;
+  auto const it = m_featureInfoMap.find({segment.GetMwmId(), segment.GetFeatureId()});
+  return it != m_featureInfoMap.end() ? &it->second : nullptr;
 }
 
 double RoutingTraffDecoder::GetHighwayTypePenalty(std::optional<routing::HighwayType> highwayType,
@@ -1091,15 +1115,40 @@ bool RoutingTraffDecoder::IsClosure() const
 
 void RoutingTraffDecoder::OnMapRegistered(platform::LocalCountryFile const & localFile)
 {
-  std::lock_guard<std::mutex> lock(m_mutex);
-  // register with our router instance, unless it is World or WorldCoasts.
+  // World and WorldCoasts are not used, see InitRouter().
   if (!localFile.GetCountryName().starts_with(WORLD_FILE_NAME))
-    m_numMwmIds->RegisterFile(localFile.GetCountryFile());
+  {
+    std::lock_guard<std::mutex> lock(m_newMapsMutex);
+    m_newMaps.push_back(localFile.GetCountryFile());
+  }
+}
+
+void RoutingTraffDecoder::UpdateMaps()
+{
+  std::vector<platform::CountryFile> newMaps;
+  {
+    std::lock_guard<std::mutex> lock(m_newMapsMutex);
+    newMaps.swap(m_newMaps);
+  }
+  if (newMaps.empty())
+    return;
+
+  // The router and its tree of maps are only complete when created after all maps are registered.
+  m_router.reset();
+  for (auto const & countryFile : newMaps)
+    if (auto const mwmId = m_dataSource.GetMwmIdByCountryFile(countryFile); mwmId.GetInfo())
+      m_decodedLocations.OnMapRegistered(mwmId);
+}
+
+void RoutingTraffDecoder::ReleaseMapData()
+{
+  if (m_router)
+    m_router->ReleaseGraphs();
+  m_featureInfoMap.clear();
 }
 
 bool RoutingTraffDecoder::InitRouter()
 {
-  std::lock_guard<std::mutex> lock(m_mutex);
   if (m_router)
     return true;
 
@@ -1108,9 +1157,8 @@ bool RoutingTraffDecoder::InitRouter()
    * m_delegate.RegisterCountryFilesOnRoute(numMwmIds); m_delegate being the framework instance.
    * RegisterCountryFilesOnRoute() is protected and uses a private `Storage` instance.
    * We therefore have to resort to populating `m_numMwmIds` from `m_dataSource`. Unlike the
-   * “original”, this will only include MWMs loaded on startup, not those added later.
-   * For these, we register ourselves as an MwmSet::Observer and add maps to `m_numMwms` as they
-   * are registered.
+   * “original”, this will only include MWMs which are loaded, not those added later.
+   * For these, we register ourselves as an MwmSet::Observer and create the router again.
    * World and WorldCoasts must be excluded (as in the original routine), as they would cause the
    * router to return bogus routes. Just like the original, we use a string comparison for this.
    */
@@ -1139,6 +1187,7 @@ bool RoutingTraffDecoder::InitRouter()
                                                       countryFileGetter, getMwmRectByName, m_numMwmIds,
                                                       routing::MakeNumMwmTree(*m_numMwmIds, m_countryInfoGetterFn()),
                                                       m_dataSource, *this);
+  m_router->KeepGraphs(kMaxKeptGraphs);
 
   return true;
 }
@@ -1225,6 +1274,8 @@ m2::PointD RoutingTraffDecoder::GetPointFromSegment(const routing::Segment & seg
   auto const mwmId = m_dataSource.GetMwmIdByCountryFile(countryFile);
   FeaturesLoaderGuard g(m_dataSource, mwmId);
   auto f = g.GetOriginalFeatureByIndex(segment.GetFeatureId());
+  if (!f)
+    MYTHROW(RootException, ("No feature for", segment));
   f->ResetGeometry(); // TODO is that needed?
   auto points = f->GetPoints(FeatureType::BEST_GEOMETRY);
 
@@ -1355,6 +1406,9 @@ void RoutingTraffDecoder::TruncateHiResRoute(std::vector<routing::RouteSegment> 
 void RoutingTraffDecoder::TruncateLowResRoute(std::vector<routing::RouteSegment> & rsegments,
                                               routing::Checkpoints const & checkpoints, bool backwards)
 {
+  if (rsegments.empty())
+    return;
+
   double startWeight = 0;
   double const endWeight = rsegments.back().GetTimeFromBeginningSec();
 
@@ -1433,16 +1487,16 @@ void RoutingTraffDecoder::TruncateRouteToRamps(std::vector<routing::RouteSegment
     auto fin = GetFeatureInfo(rsegments[i].GetSegment());
     if (!fin)
       continue;  // TODO we should never get here, make this an assertion
-    if (fin.value().m_highwayType && IsRamp(fin.value().m_highwayType.value()))
+    if (fin->m_highwayType && IsRamp(fin->m_highwayType.value()))
     {
       if (i < firstRamp)
         firstRamp = i;
       if (i > lastRamp)
         lastRamp = i;
       if (ramps == Ramps::None)
-        rampLength += fin.value().m_distances[rsegments[i].GetSegment().GetSegmentIdx()];
+        rampLength += fin->m_distances[rsegments[i].GetSegment().GetSegmentIdx()];
     } else if (ramps == Ramps::None)
-      otherLength += fin.value().m_distances[rsegments[i].GetSegment().GetSegmentIdx()];
+      otherLength += fin->m_distances[rsegments[i].GetSegment().GetSegmentIdx()];
   }
 
   // return if the decoded location has no ramps
@@ -1511,43 +1565,37 @@ void RoutingTraffDecoder::DecodeLocationDirection(traffxml::TraffMessage & messa
   routing::RouterResultCode code;
   std::shared_ptr<routing::Route> route;
 
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-
-    if (!m_router && !InitRouter())
-      return;
-
-    /*
+  /*
    * TODO is that for following a track? If so, can we use that with just 2–3 reference points?
    * – Doesn’t look like it, m_guides only seems to get used in test functions
    */
-    //router->SetGuides(std::move(m_guides));
-    //m_guides.clear();
+  //router->SetGuides(std::move(m_guides));
+  //m_guides.clear();
 
-    route = std::make_shared<routing::Route>(m_router->GetName(), routeId);
+  route = std::make_shared<routing::Route>(m_router->GetName(), routeId);
 
-    base::Timer timer;
-    double elapsedSec = 0.0;
+  base::Timer timer;
+  double elapsedSec = 0.0;
 
-    try
-    {
-      LOG(LINFO, ("Calculating the route of direct length", checkpoints.GetSummaryLengthBetweenPointsMeters(),
-                  "m. checkpoints:", checkpoints, "startDirection:", startDirection, "router name:", m_router->GetName()));
+  try
+  {
+    LOG(LINFO, ("Calculating the route of direct length", checkpoints.GetSummaryLengthBetweenPointsMeters(),
+                "m. checkpoints:", checkpoints, "startDirection:", startDirection, "router name:", m_router->GetName()));
 
-      // Run basic request.
-      code = m_router->CalculateRoute(checkpoints, startDirection, adjustToPrevRoute,
-                                      delegate, *route);
-      m_router->SetGuides({});
-      elapsedSec = timer.ElapsedSeconds(); // routing time
-      LogCode(code, elapsedSec);
-      LOG(LINFO, ("ETA:", route->GetTotalTimeSec(), "sec."));
-    }
-    catch (RootException const & e)
-    {
-      code = routing::RouterResultCode::InternalError;
-      LOG(LERROR, ("Exception happened while calculating route:", e.Msg()));
-      return;
-    }
+    // Run basic request.
+    ++m_calculatedRoutes;
+    code = m_router->CalculateRoute(checkpoints, startDirection, adjustToPrevRoute,
+                                    delegate, *route);
+    m_router->SetGuides({});
+    elapsedSec = timer.ElapsedSeconds(); // routing time
+    LogCode(code, elapsedSec);
+    LOG(LINFO, ("ETA:", route->GetTotalTimeSec(), "sec."));
+  }
+  catch (RootException const & e)
+  {
+    code = routing::RouterResultCode::InternalError;
+    LOG(LERROR, ("Exception happened while calculating route:", e.Msg()));
+    return;
   }
 
   if (code == routing::RouterResultCode::NoError)
@@ -1561,6 +1609,9 @@ void RoutingTraffDecoder::DecodeLocationDirection(traffxml::TraffMessage & messa
       TruncateHiResRoute(rsegments, checkpoints);
 
     TruncateRouteToRamps(rsegments, m_message.value().m_location.value().m_ramps);
+
+    if (rsegments.empty())
+      return;
 
     /*
      * Discard overly long routes, they are probably incorrect.
@@ -1580,11 +1631,13 @@ void RoutingTraffDecoder::DecodeLocationDirection(traffxml::TraffMessage & messa
 
       for (routing::RouteSegment & rsegment : rsegments)
       {
-        auto fin = GetFeatureInfo(rsegment.GetSegment());
-        if (fin.value().m_highwayType && IsRamp(fin.value().m_highwayType.value()))
-          rampLength += fin.value().m_distances[rsegment.GetSegment().GetSegmentIdx()];
+        auto const * fin = GetFeatureInfo(rsegment.GetSegment());
+        if (!fin)
+          continue;
+        if (fin->m_highwayType && IsRamp(fin->m_highwayType.value()))
+          rampLength += fin->m_distances[rsegment.GetSegment().GetSegmentIdx()];
         else
-          otherLength += fin.value().m_distances[rsegment.GetSegment().GetSegmentIdx()];
+          otherLength += fin->m_distances[rsegment.GetSegment().GetSegmentIdx()];
       }
 
       double totalLength = rampLength + otherLength;
@@ -1703,6 +1756,10 @@ void RoutingTraffDecoder::DecodeLocation(traffxml::TraffMessage & message, traff
 {
   ASSERT(message.m_location, ("Message has no location"));
   decoded.clear();
+
+  // There is no router until the first map is available.
+  if (!InitRouter())
+    return;
 
   m_message = message;
   m_featureInfoMap.clear();

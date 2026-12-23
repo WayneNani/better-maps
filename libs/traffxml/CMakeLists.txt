@@ -1,6 +1,8 @@
 project(traffxml)
 
 set(SRC
+  decoded_location_cache.cpp
+  decoded_location_cache.hpp
   traff_decoder.cpp
   traff_decoder.hpp
   traff_model.cpp

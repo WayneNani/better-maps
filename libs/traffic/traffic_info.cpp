@@ -44,13 +44,14 @@ Condition::Condition(std::optional<IsoTime> startTime, std::optional<IsoTime> en
 
 bool Condition::IsTrueAt(IsoTime const & time) const
 {
-  return ((time >= m_startTime) && (time <= m_endTime));
+  // An empty time leaves that side open. Do not compare with the optional itself: a missing end is less than any time.
+  return (!m_startTime || time >= *m_startTime) && (!m_endTime || time <= *m_endTime);
 }
 
 bool Condition::IsTrueDuring(IsoTime const & start, IsoTime const & end) const
 {
   ASSERT(start <= end, ("start time cannot be greater than end time"));
-  return !((end < m_startTime) || (start > m_endTime));
+  return (!m_startTime || end >= *m_startTime) && (!m_endTime || start <= *m_endTime);
 }
 
 bool Condition::operator< (const Condition & rhs) const
@@ -280,5 +281,23 @@ string DebugPrint(TrafficInfo::RoadSegmentId const & id)
   oss << "RoadSegmentId ["
       << " fid = " << id.m_fid << " idx = " << id.m_idx << " dir = " << dir << " ]";
   return oss.str();
+}
+
+AllMwmTrafficInfo UpdateColorings(AllMwmTrafficInfo & current, AllMwmTrafficInfo & updated)
+{
+  AllMwmTrafficInfo changes;
+  for (auto & [mwmId, coloring] : updated)
+  {
+    auto const it = current.find(mwmId);
+    if (it != current.end() && (it->second == coloring || *it->second == *coloring))
+      coloring = it->second;
+    else
+      changes.emplace(mwmId, coloring);
+  }
+  for (auto const & [mwmId, coloring] : current)
+    if (!updated.contains(mwmId))
+      changes.emplace(mwmId, nullptr);
+  current = updated;
+  return changes;
 }
 }  // namespace traffic

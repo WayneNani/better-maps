@@ -278,6 +278,14 @@ public:
   virtual void ReceiveFeed(traffxml::TraffFeed feed) override;
 
   /**
+   * @brief Processes a traffic feed with all current messages of a service, i.e. drops earlier messages of the same
+   * service which are missing in it.
+   *
+   * This method is safe to call from any thread.
+   */
+  void ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info) override;
+
+  /**
    * @brief Registers a `TraffSource`.
    * @param source The source.
    */
@@ -381,18 +389,31 @@ private:
   /**
    * @brief Restores the message cache from file storage.
    *
-   * @note The caller must lock `m_mutex` prior to calling this function, as it makes unprotected
-   * changes to shared data structures.
+   * Messages without a decoded location are added to the queue. Messages which were received in the meantime are not
+   * replaced.
    *
-   * @note The return value indicates whether actions related to a traffic update should be taken,
-   * such as notifying the routing and drape engine. It is true if at least one message with a
-   * decoded location was read, and no messages without decoded locations. If messages without a
-   * decoded location were read, the return value is false, as the location decoding will trigger
-   * updates by itself. If errors occurred and no messages are read, the return value is also false.
+   * Must be called on the traffic worker thread, without holding `m_mutex`.
    *
-   * @return True if a traffic update needs to be sent, false if not
+   * @return True if at least one message with a decoded location was read, i.e. a traffic update needs to be sent.
    */
   bool RestoreCache();
+
+  /**
+   * @brief Removes messages from the cache which are missing in full feeds received since the last call.
+   *
+   * Must be called on the traffic worker thread before messages are decoded, without holding `m_mutex`.
+   *
+   * @return True if messages were removed.
+   */
+  bool RemoveOutdatedMessages();
+
+  /**
+   * @brief Writes the message cache to file storage.
+   *
+   * The caller must not hold `m_mutex`: it is locked only while the messages are copied, not while they are converted
+   * and written.
+   */
+  void SaveCache();
 
   /**
    * @brief Polls all traffic services for updates.
@@ -424,9 +445,26 @@ private:
   void ConsolidateFeedQueue();
 
   /**
+   * @brief Sorts a feed by the order in which its messages should be decoded, the first one being at the end.
+   *
+   * Cancellations and messages which can be decoded quickly come first, then those near the current position or the
+   * viewport.
+   *
+   * Must be called on the traffic worker thread. The caller must hold `m_mutex`.
+   */
+  void SortFeed(traffxml::TraffFeed & feed);
+
+  /**
    * @brief Removes the first message from the first feed and decodes it.
    */
   void DecodeFirstMessage();
+
+  /**
+   * @brief Releases the map data the decoder keeps for the next message.
+   *
+   * Must be called on the traffic worker thread, without holding `m_mutex`.
+   */
+  void ReleaseMapData();
 
   /**
    * @brief Event loop for the traffic worker thread.
@@ -460,8 +498,9 @@ private:
   /**
    * @brief Processes new traffic data.
    *
-   * The new per-MWM colorings (preprocessed traffic information) are taken from `m_allMmColoring`.
-   * `m_allMwmColoring` is rebuilt from per-message colorings in `m_messageCache` as needed.
+   * The new per-MWM colorings (preprocessed traffic information) are rebuilt from per-message
+   * colorings in `m_messageCache`. The Drape engine and the traffic observer are notified only of
+   * those MWMs whose coloring has changed since they were last notified.
    *
    * This method is normally called from the traffic worker thread. Test tools may also call it from
    * other threads.
@@ -543,21 +582,14 @@ private:
    */
   void Resume();
 
-  template <class F>
-  void ForEachMwm(F && f) const
-  {
-    std::vector<std::shared_ptr<MwmInfo>> allMwmInfo;
-    m_dataSource.GetMwmsInfo(allMwmInfo);
-    std::for_each(allMwmInfo.begin(), allMwmInfo.end(), std::forward<F>(f));
-  }
-
-  template <class F>
-  void ForEachActiveMwm(F && f) const
-  {
-    std::set<MwmSet::MwmId> activeMwms;
-    UniteActiveMwms(activeMwms);
-    std::for_each(activeMwms.begin(), activeMwms.end(), std::forward<F>(f));
-  }
+  /**
+   * @brief Sends new colorings to the Drape engine.
+   *
+   * The caller must hold `m_mutex`.
+   *
+   * @param changes The colorings to send, an empty pointer removes the coloring of the MWM.
+   */
+  void SendToDrape(traffic::AllMwmTrafficInfo const & changes);
 
   /**
    * @brief Whether updates to the observer are currently inhibited.
@@ -604,7 +636,7 @@ private:
    * `m_routingSession` methods which query the state may only be called from the GUI thread,
    * therefore we are caching this value when we get notified of a change.
    */
-  routing::SessionState m_routingSessionState = routing::SessionState::NoValidRoute;
+  std::atomic<routing::SessionState> m_routingSessionState = routing::SessionState::NoValidRoute;
 
   df::DrapeEngineSafePtr m_drapeEngine;
   std::atomic<int64_t> m_currentDataVersion;
@@ -747,6 +779,11 @@ private:
   std::atomic<bool> m_isFeedQueueSortInvalid = false;
 
   /**
+   * @brief Full feeds for which the worker thread has yet to call `RemoveOutdatedMessages()`.
+   */
+  std::vector<traffxml::FullFeedInfo> m_fullFeeds;
+
+  /**
    * @brief Cache of all currently active TraFF messages.
    *
    * Keys are message IDs, values are messages.
@@ -765,6 +802,21 @@ private:
   std::unique_ptr<traffxml::LocalStorage> m_storage;
 
   /**
+   * @brief Whether the worker thread has yet to call `RestoreCache()`. Until then, the file must not be overwritten.
+   */
+  std::atomic<bool> m_isRestorePending = false;
+
+  /**
+   * @brief Whether the worker thread should send the current coloring, even if no messages are received.
+   */
+  std::atomic<bool> m_isUpdatePending = false;
+
+  /**
+   * @brief Held while the message cache is written. Must be locked before `m_mutex`.
+   */
+  std::mutex m_storageMutex;
+
+  /**
    * @brief The TraFF decoder instance.
    *
    * Used to decode TraFF locations into road segments on the map.
@@ -772,13 +824,16 @@ private:
   std::unique_ptr<traffxml::DefaultTraffDecoder> m_traffDecoder;
 
   /**
-   * @brief Map between MWM IDs and their colorings.
+   * @brief The colorings the Drape engine and the traffic observer know about.
    *
-   * Threads must lock `m_mutex` before accessing `m_allMwmColoring`, as access can happen from
+   * They are updated at different intervals. Colorings which are equal in both share their data.
+   *
+   * Threads must lock `m_mutex` before accessing these members, as access can happen from
    * multiple threads (messages are added by the worker thread, `Clear()` can be called from the UI
    * thread).
    */
-  std::map<MwmSet::MwmId, traffic::TrafficInfo::Coloring> m_allMwmColoring;
+  traffic::AllMwmTrafficInfo m_drapeColoring;
+  traffic::AllMwmTrafficInfo m_observerColoring;
 
   /**
    * @brief Callback function which gets called on traffic updates.

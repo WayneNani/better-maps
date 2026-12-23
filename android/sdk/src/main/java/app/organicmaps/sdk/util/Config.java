@@ -439,6 +439,15 @@ public final class Config
     nativeSetTrafficHttpToken(value);
   }
 
+  /**
+   * better-maps: saves and applies all settings of the TraFF server at once. Use this if the URL and the token change
+   * together: with the single setters, a request with the new token would go to the old URL first (or vice versa).
+   */
+  public static void setTrafficHttpServer(boolean enabled, @NonNull String url, @NonNull String token)
+  {
+    nativeSetTrafficHttpServer(enabled, url, token);
+  }
+
   /** The built-in default traffic service URL (used while none is set); the token is never sent to it. */
   @NonNull
   public static String getTrafficHttpUrlDefault()
@@ -658,6 +667,7 @@ public final class Config
   private static native String nativeGetTrafficHttpUrl();
   private static native void nativeSetTrafficHttpUrl(String value);
   private static native void nativeSetTrafficHttpToken(String value);
+  private static native void nativeSetTrafficHttpServer(boolean enabled, String url, String token);
   private static native String nativeGetTrafficHttpUrlDefault();
   private static native void applyTrafficApps(String[] value);
   private static native void applyTrafficLegacyEnabled(boolean value);

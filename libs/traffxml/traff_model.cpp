@@ -1,7 +1,10 @@
 #include "traffxml/traff_model.hpp"
 
+#include "geometry/mercator.hpp"
+
 #include "base/logging.hpp"
 
+#include <algorithm>
 #include <iomanip>
 #include <unordered_map>
 
@@ -124,7 +127,7 @@ bool TraffMessage::IsExpired(traffic::IsoTime now)
   return GetEffectiveExpirationTime() < now;
 }
 
-std::optional<TrafficImpact> TraffMessage::GetTrafficImpact()
+std::optional<TrafficImpact> TraffMessage::GetTrafficImpact() const
 {
   // no events, no impact
   if (m_events.empty())
@@ -208,12 +211,12 @@ void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta,
                                traffic::TrafficInfo::GlobalColoring & target)
 {
   // for each mwm in delta
-  for (auto [mwmId, deltaSimpleColoring] : delta)
+  for (auto const & [mwmId, deltaSimpleColoring] : delta)
   {
     traffic::TrafficInfo::Coloring & targetColoring = target[mwmId];
     traffic::TrafficInfo::SimpleColoring & targetSimpleColoring =
         condition ? targetColoring.m_conditional[condition.value()] : targetColoring.m_unconditional;
-    for (auto [rsid, sg] : deltaSimpleColoring)
+    for (auto const & [rsid, sg] : deltaSimpleColoring)
       // if target[mwm] contains segment
       if (auto c_it = targetSimpleColoring.find(rsid) ; c_it != targetSimpleColoring.end())
         targetSimpleColoring[rsid] = traffic::MergeSpeedGroups(sg, c_it->second);
@@ -221,6 +224,60 @@ void MergeGlobalSimpleColoring(const GlobalSimpleColoring & delta,
         // if target[mwm] does not contain segment, add speed group
         targetSimpleColoring[rsid] = sg;
   }
+}
+
+bool FullFeedInfo::IsOutdated(TraffMessage const & message) const
+{
+  if (m_origin.empty() || message.m_origin != m_origin || !message.m_location ||
+      m_messageIds.contains(message.m_id))
+    return false;
+
+  m2::RectD rect;
+  for (auto const * point : {&message.m_location->m_from, &message.m_location->m_at, &message.m_location->m_via,
+                             &message.m_location->m_notVia, &message.m_location->m_to})
+    if (*point)
+      rect.Add(mercator::FromLatLon((*point)->m_coordinates));
+  if (!rect.IsValid())
+    return false;
+  // Coordinates are rounded in requests, i.e. it is not certain what happens at the border.
+  rect.Inflate(0.001, 0.001);
+  return std::any_of(m_area.begin(), m_area.end(), [&rect](m2::RectD const & area) { return area.IsRectInside(rect); });
+}
+
+void ConsolidateFeeds(std::vector<TraffFeed> & feeds)
+{
+  if (feeds.empty() || (feeds.size() == 1 && !feeds.front().empty()))
+    return;
+
+  // Where the message to keep is: feed and index in the feed.
+  std::unordered_map<std::string_view, std::pair<size_t, size_t>> newest;
+  for (size_t i = 0; i < feeds.size(); ++i)
+    for (size_t j = 0; j < feeds[i].size(); ++j)
+    {
+      auto const & message = feeds[i][j];
+      auto const [it, isNew] = newest.try_emplace(message.m_id, i, j);
+      if (!isNew && !(message.m_updateTime < feeds[it->second.first][it->second.second].m_updateTime))
+        it->second = {i, j};
+    }
+
+  // The keys refer to the messages, i.e. decide first and move afterwards.
+  std::vector<std::vector<bool>> keep(feeds.size());
+  for (size_t i = 0; i < feeds.size(); ++i)
+    keep[i].resize(feeds[i].size());
+  for (auto const & [id, position] : newest)
+    keep[position.first][position.second] = true;
+
+  TraffFeed merged;
+  merged.reserve(newest.size());
+  newest.clear();
+  for (size_t i = 0; i < feeds.size(); ++i)
+    for (size_t j = 0; j < feeds[i].size(); ++j)
+      if (keep[i][j])
+        merged.push_back(std::move(feeds[i][j]));
+
+  feeds.clear();
+  if (!merged.empty())
+    feeds.push_back(std::move(merged));
 }
 
 /*

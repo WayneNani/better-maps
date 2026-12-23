@@ -7,6 +7,7 @@
 
 #include "base/lru_cache.hpp"
 
+#include <algorithm>
 #include <map>
 
 namespace routing
@@ -54,6 +55,15 @@ public:
     m_featureSources.Clear();
     m_handles.clear();
     m_handles2.clear();
+  }
+
+  /// Whether none of the mwms in use was deregistered or replaced in the meantime. The old ones are kept (memory and
+  /// the open file) as long as there are handles.
+  bool AreHandlesUpToDate() const
+  {
+    auto const isUpToDate = [](auto const & kv) { return kv.second.GetInfo()->IsUpToDate(); };
+    return std::all_of(m_handles.begin(), m_handles.end(), isUpToDate) &&
+           std::all_of(m_handles2.begin(), m_handles2.end(), isUpToDate);
   }
 
   bool IsLoaded(platform::CountryFile const & file) const { return m_dataSource.IsLoaded(file); }

@@ -13,6 +13,8 @@
 
 #include <pugixml.hpp>
 
+#include <cstdint>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -187,5 +189,156 @@ UNIT_TEST(TraffXml_ParseSampleFeeds)
       TEST_EQUAL(reparsed[i].m_events.size(), feed[i].m_events.size(), (file));
     }
   }
+}
+namespace
+{
+std::string const kQueueEvent = R"(<event class="CONGESTION" type="CONGESTION_QUEUE"></event>)";
+
+std::string Replace(std::string text, std::string const & from, std::string const & to)
+{
+  auto const pos = text.find(from);
+  TEST_NOT_EQUAL(pos, std::string::npos, (from));
+  return text.replace(pos, from.size(), to);
+}
+
+/// Parses a feed with a single event and returns that event.
+traffxml::TraffEvent ParseEvent(std::string const & attributes)
+{
+  auto const response = traffxml::ParseResponse(MakeResponseXml(
+      "OK", "", MakeMessageXml("1", R"(<event class="CONGESTION" type="CONGESTION_QUEUE" )" + attributes + "/>")));
+  TEST(response.m_feed, (attributes));
+  TEST_EQUAL(response.m_feed->size(), 1, (attributes));
+  TEST_EQUAL(response.m_feed->front().m_events.size(), 1, (attributes));
+  return response.m_feed->front().m_events.front();
+}
+}  // namespace
+
+// Numbers come from a server. A value that does not fit is ignored; it must neither throw (the parser runs on a
+// detached thread, an exception would terminate the app) nor wrap around.
+UNIT_TEST(TraffXml_EventNumbersOutOfRange)
+{
+  auto const valid = ParseEvent(R"(length="1200" probability="80" speed="60" q_duration="01:30")");
+  TEST_EQUAL(valid.m_length, std::optional<uint16_t>(1200), ());
+  TEST_EQUAL(valid.m_probability, std::optional<uint8_t>(80), ());
+  TEST_EQUAL(valid.m_speed, std::optional<uint8_t>(60), ());
+  TEST_EQUAL(valid.m_qDurationMins, std::optional<uint16_t>(90), ());
+
+  TEST_EQUAL(ParseEvent(R"(q_duration="2 h")").m_qDurationMins, std::optional<uint16_t>(120), ());
+  TEST_EQUAL(ParseEvent(R"(q_duration="30 min")").m_qDurationMins, std::optional<uint16_t>(30), ());
+
+  std::string const huge(40, '9');
+  for (std::string const & value : {std::string("99999999999"), huge, "-" + huge, std::string("70000"),
+                                    std::string("-1"), std::string("abc"), std::string("")})
+  {
+    auto const event = ParseEvent("length=\"" + value + "\" probability=\"" + value + "\" speed=\"" + value + "\"");
+    TEST(!event.m_length, (value));
+    TEST(!event.m_probability, (value));
+    TEST(!event.m_speed, (value));
+  }
+  TEST(!ParseEvent(R"(speed="300")").m_speed, ());
+
+  for (std::string const & value : {huge + ":30", huge + " h", huge + " min", std::string("99999 h"),
+                                    std::string("99999 min"), std::string("2000:00")})
+    TEST(!ParseEvent("q_duration=\"" + value + "\"").m_qDurationMins, (value));
+}
+
+UNIT_TEST(TraffXml_PointNumbersOutOfRange)
+{
+  auto const parseFrom = [](std::string const & from)
+  {
+    auto const xml = Replace(MakeMessageXml("1", kQueueEvent), "<from>+52.473796 +13.352521</from>", from);
+    auto const response = traffxml::ParseResponse(MakeResponseXml("OK", "", xml));
+    TEST(response.m_feed, (from));
+    return *response.m_feed;
+  };
+
+  auto const valid = parseFrom(R"(<from distance="1.5">
+      +52.473796 +13.352521
+    </from>)");
+  TEST_EQUAL(valid.size(), 1, ());
+  TEST_EQUAL(valid[0].m_location->m_from->m_distance, std::optional<float>(1.5f), ());
+  TEST_ALMOST_EQUAL_ABS(valid[0].m_location->m_from->m_coordinates.m_lat, 52.473796, 1e-9, ());
+  TEST_ALMOST_EQUAL_ABS(valid[0].m_location->m_from->m_coordinates.m_lon, 13.352521, 1e-9, ());
+
+  for (std::string const distance : {"1e999", "-1e999", "nan", "inf", "abc"})
+  {
+    auto const feed = parseFrom("<from distance=\"" + distance + "\">52.473796 13.352521</from>");
+    TEST_EQUAL(feed.size(), 1, (distance));
+    TEST(!feed[0].m_location->m_from->m_distance, (distance));
+  }
+
+  std::string const huge(400, '9');
+  for (std::string const & coordinates : {huge + " 13.352521", "52.473796 " + huge, std::string("91.0 13.0"),
+                                          std::string("52.0 181.0"), std::string("52.0"), std::string("+ -"),
+                                          std::string(". ."), std::string("")})
+    TEST(parseFrom("<from>" + coordinates + "</from>").empty(), (coordinates));
+}
+
+UNIT_TEST(TraffXml_BadMessageDoesNotAffectOthers)
+{
+  auto const good1 = MakeMessageXml("good:1", kQueueEvent);
+  auto const good2 = MakeMessageXml("good:2", kQueueEvent);
+  auto const badCoordinates = Replace(MakeMessageXml("bad:1", kQueueEvent), "+52.473796", std::string(400, '9'));
+  // Very many digits are still a valid number of seconds.
+  auto const longTime = Replace(MakeMessageXml("good:3", kQueueEvent), "Z\"", "." + std::string(100, '0') + "1Z\"");
+
+  auto const response =
+      traffxml::ParseResponse(MakeResponseXml("OK", "", good1 + badCoordinates + longTime + good2));
+  TEST_EQUAL(response.m_status, ResponseStatus::Ok, ());
+  TEST(response.m_feed, ());
+  std::vector<std::string> ids;
+  for (auto const & message : *response.m_feed)
+    ids.push_back(message.m_id);
+  TEST_EQUAL(ids, std::vector<std::string>({"good:1", "good:3", "good:2"}), ());
+}
+
+UNIT_TEST(TraffXml_TimeoutOutOfRange)
+{
+  for (std::string const timeout : {"99999999999999999999999", "-1", "4294967296", "abc", ""})
+  {
+    auto const response =
+        traffxml::ParseResponse(MakeResponseXml("OK", "subscription_id=\"1\" timeout=\"" + timeout + "\""));
+    TEST_EQUAL(response.m_status, ResponseStatus::Ok, (timeout));
+    TEST_EQUAL(response.m_timeout, 0, (timeout));
+  }
+}
+
+// Regular expressions run on strings from the server, which can be arbitrarily long.
+UNIT_TEST(TraffXml_VeryLongAttributes)
+{
+  std::string const digits(2'000'000, '1');
+  std::string const spaces(2'000'000, ' ');
+
+  TEST(!ParseEvent("q_duration=\"" + digits + "\"").m_qDurationMins, ());
+  TEST(!ParseEvent("q_duration=\"1" + spaces + "x\"").m_qDurationMins, ());
+  TEST(!ParseEvent("speed=\"" + digits + "\"").m_speed, ());
+
+  auto const message = MakeMessageXml("1", kQueueEvent);
+  for (auto const & xml : {Replace(message, "+52.473796", digits), Replace(message, "+52.473796 ", "1" + spaces + "x"),
+                           Replace(message, "Z\"", digits + "\"") /* receive_time */})
+  {
+    auto const response = traffxml::ParseResponse(MakeResponseXml("OK", "", xml));
+    TEST_EQUAL(response.m_status, ResponseStatus::Ok, ());
+    TEST(response.m_feed, ());
+  }
+}
+
+// The cache file is written by GenerateTraff() and read by ParseTraff(): the location must survive unchanged, as it
+// decides whether a message from the server needs to be decoded again.
+UNIT_TEST(TraffXml_LocationRoundTrip)
+{
+  auto const xml = Replace(MakeMessageXml("1", kQueueEvent), "road_ref=\"A 100\"", "road_name=\"Stadtring\"");
+  auto const response = traffxml::ParseResponse(MakeResponseXml("OK", "", xml));
+  TEST(response.m_feed, ());
+  TEST_EQUAL(response.m_feed->size(), 1, ());
+
+  pugi::xml_document generated;
+  traffxml::GenerateTraff(*response.m_feed, generated);
+  traffxml::TraffFeed reparsed;
+  TEST(traffxml::ParseTraff(generated, std::nullopt /* dataSource */, reparsed), ());
+  TEST_EQUAL(reparsed.size(), 1, ());
+
+  TEST_EQUAL(reparsed[0].m_location->m_roadName, std::optional<std::string>("Stadtring"), ());
+  TEST(*reparsed[0].m_location == *response.m_feed->front().m_location, ());
 }
 }  // namespace traff_model_xml_tests

@@ -73,6 +73,10 @@ public:
   void LoadIndexGraphs(vector<NumMwmId> const & numMwmIds) override;
   vector<RouteSegment::SpeedCamera> GetSpeedCameraInfo(Segment const & segment) override;
   void Clear() override;
+  size_t GetLoadedCount() const override
+  {
+    return count_if(m_graphs.begin(), m_graphs.end(), [](auto const & kv) { return kv.second.m_graph != nullptr; });
+  }
 
 private:
   using GeometryPtrT = shared_ptr<Geometry>;

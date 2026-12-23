@@ -40,6 +40,21 @@ void TestSourceManager::ReceiveFeed(traffxml::TraffFeed feed)
   m_condition.notify_all();
 }
 
+void TestSourceManager::ReceiveFullFeed(traffxml::TraffFeed feed, traffxml::FullFeedInfo info)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_fullFeeds.push_back(std::move(info));
+  }
+  ReceiveFeed(std::move(feed));
+}
+
+std::vector<traffxml::FullFeedInfo> TestSourceManager::GetFullFeeds()
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  return m_fullFeeds;
+}
+
 void TestSourceManager::RegisterSource(std::unique_ptr<traffxml::TraffSource> source)
 {
   m_sources.push_back(std::move(source));
@@ -70,15 +85,15 @@ ScriptedHttpTraffSource::ScriptedHttpTraffSource(traffxml::TraffSourceManager & 
 
 void ScriptedHttpTraffSource::QueueResponse(std::string const & responseXml)
 {
-  m_responses.emplace_back(responseXml);
+  m_service->m_responses.emplace_back(responseXml);
 }
 
 void ScriptedHttpTraffSource::QueueTransportError()
 {
-  m_responses.emplace_back(std::nullopt);
+  m_service->m_responses.emplace_back(std::nullopt);
 }
 
-size_t ScriptedHttpTraffSource::RunPendingTasks()
+size_t ScriptedService::RunPendingTasks()
 {
   size_t count = 0;
   while (!m_tasks.empty())
@@ -93,14 +108,14 @@ size_t ScriptedHttpTraffSource::RunPendingTasks()
 
 std::string ScriptedHttpTraffSource::GetOperation(size_t index) const
 {
-  TEST_LESS(index, m_requests.size(), ());
-  return GetRootAttribute(m_requests[index], "operation");
+  TEST_LESS(index, GetRequests().size(), ());
+  return GetRootAttribute(GetRequests()[index], "operation");
 }
 
 std::string ScriptedHttpTraffSource::GetRequestSubscriptionId(size_t index) const
 {
-  TEST_LESS(index, m_requests.size(), ());
-  return GetRootAttribute(m_requests[index], "subscription_id");
+  TEST_LESS(index, GetRequests().size(), ());
+  return GetRootAttribute(GetRequests()[index], "subscription_id");
 }
 
 std::string ScriptedHttpTraffSource::GetSubscriptionId()
@@ -109,7 +124,7 @@ std::string ScriptedHttpTraffSource::GetSubscriptionId()
   return m_subscriptionId;
 }
 
-traffxml::TraffResponse ScriptedHttpTraffSource::Post(std::string const & data)
+traffxml::TraffResponse ScriptedService::Post(std::string const & data)
 {
   m_requests.push_back(data);
   TEST(!m_responses.empty(), ("Unexpected request:", data));
@@ -133,7 +148,12 @@ traffxml::TraffResponse ScriptedHttpTraffSource::Post(std::string const & data)
 
 void ScriptedHttpTraffSource::RunAsync(std::function<void()> && task)
 {
-  m_tasks.push_back(std::move(task));
+  m_service->m_tasks.push_back(std::move(task));
+}
+
+traffxml::HttpTraffSource::PostFn ScriptedHttpTraffSource::GetPostFn() const
+{
+  return [service = m_service](std::string const & data) { return service->Post(data); };
 }
 
 // Helpers -----------------------------------------------------------------------------------------

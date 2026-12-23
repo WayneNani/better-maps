@@ -20,10 +20,4 @@ void TrafficCache::CopyTraffic(AllMwmTrafficInfo & trafficColoring) const
   auto guard = std::lock_guard(m_mutex);
   trafficColoring = m_trafficColoring;
 }
-
-void TrafficCache::Clear()
-{
-  auto guard = std::lock_guard(m_mutex);
-  m_trafficColoring.clear();
-}
 }  // namespace traffic

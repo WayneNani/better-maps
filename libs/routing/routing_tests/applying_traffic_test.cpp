@@ -165,6 +165,36 @@ UNIT_CLASS_TEST(ApplyingTrafficTest, XXGraph_TempBlockonF3)
   TestRouteGeometry(*starter, Algorithm::Result::OK, expectedGeom);
 }
 
+// Conditional traffic applies if the condition is true about when the segment is reached.
+UNIT_CLASS_TEST(ApplyingTrafficTest, TrafficStash_Conditional)
+{
+  auto const makeId = [](uint32_t featureId)
+  { return TrafficInfo::RoadSegmentId(featureId, 0, TrafficInfo::RoadSegmentId::kForwardDirection); };
+  auto const inHours = [](double hours) { return traffic::IsoTime::SecondsFromNow(hours * 3600); };
+  TrafficInfo::Coloring coloring;
+  coloring.m_unconditional[makeId(1)] = SpeedGroup::G3;
+  coloring.m_conditional[traffic::Condition(inHours(3), inHours(5))] = {{makeId(1), SpeedGroup::G1},
+                                                                       {makeId(2), SpeedGroup::TempBlock}};
+  coloring.m_conditional[traffic::Condition({}, inHours(-2))] = {{makeId(1), SpeedGroup::G0}};
+  SetTrafficColoring(make_shared<TrafficInfo::Coloring const>(coloring));
+
+  auto const get = [this](uint32_t featureId, std::optional<double> hours)
+  {
+    return GetTrafficStash()->GetSpeedGroup(Segment(kTestNumMwmId, featureId, 0, true /* forward */),
+                                            hours ? std::optional(*hours * 3600) : std::nullopt);
+  };
+  TEST_EQUAL(get(1, {}), SpeedGroup::G3, ());
+  TEST_EQUAL(get(1, 0), SpeedGroup::G3, ());
+  TEST_EQUAL(get(1, 1.9), SpeedGroup::G3, ("still an hour before"));
+  TEST_EQUAL(get(1, 2.1), SpeedGroup::G1, ());
+  TEST_EQUAL(get(1, 5.9), SpeedGroup::G1, ());
+  TEST_EQUAL(get(1, 6.1), SpeedGroup::G3, ());
+  TEST_EQUAL(get(2, 0), SpeedGroup::Unknown, ());
+  TEST_EQUAL(get(2, 4), SpeedGroup::TempBlock, ());
+  TEST_EQUAL(get(3, 4), SpeedGroup::Unknown, ());
+  TEST_EQUAL(GetTrafficStash()->GetSpeedGroup(Segment(kTestNumMwmId + 1, 1, 0, true), 0), SpeedGroup::Unknown, ());
+}
+
 // Route through XX graph with SpeedGroup::G0 in reverse direction on F3.
 UNIT_CLASS_TEST(ApplyingTrafficTest, XXGraph_G0onF3ReverseDir)
 {

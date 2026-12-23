@@ -2748,6 +2748,19 @@ void Framework::SetTrafficHttpToken(std::string const & token)
     m_trafficManager.SetHttpTraffSource(true, LoadTrafficHttpUrl(), TrafficHttpTokenFor(LoadTrafficHttpUrl()));
 }
 
+void Framework::SetTrafficHttpServer(bool enabled, std::string const & url, std::string const & token)
+{
+  bool const wasEnabled = LoadTrafficHttpEnabled();
+  bool const isSourceUnchanged = enabled == wasEnabled && url == LoadTrafficHttpUrl() && token == m_trafficHttpToken;
+
+  SaveTrafficHttpEnabled(enabled);
+  SaveTrafficHttpUrl(url);
+  m_trafficHttpToken = token;
+
+  if (!isSourceUnchanged && (enabled || wasEnabled))
+    m_trafficManager.SetHttpTraffSource(enabled, url, TrafficHttpTokenFor(url));
+}
+
 std::string Framework::LoadTrafficHttpUrl()
 {
   std::string url;

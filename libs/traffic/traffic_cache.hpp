@@ -10,8 +10,6 @@
 
 namespace traffic
 {
-using AllMwmTrafficInfo = std::map<MwmSet::MwmId, std::shared_ptr<traffic::TrafficInfo::Coloring const>>;
-
 class TrafficCache
 {
 public:
@@ -23,7 +21,6 @@ public:
 protected:
   void Set(MwmSet::MwmId const & mwmId, std::shared_ptr<TrafficInfo::Coloring const> coloring);
   void Remove(MwmSet::MwmId const & mwmId);
-  void Clear();
 
 private:
   mutable std::mutex m_mutex;

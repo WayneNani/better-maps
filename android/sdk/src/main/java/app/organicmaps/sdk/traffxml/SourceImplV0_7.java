@@ -14,11 +14,12 @@ import app.organicmaps.sdk.util.log.Logger;
 
 /**
  * Implementation for a TraFF 0.7 source.
+ *
+ * TraFF 0.7 has neither subscriptions nor any kind of authentication: once the user has enabled it, feeds are accepted
+ * from every app on the device.
  */
 public class SourceImplV0_7 extends SourceImpl
 {
-  private PackageManager pm;
-
   /**
    * Creates a new instance.
    * 
@@ -41,11 +42,26 @@ public class SourceImplV0_7 extends SourceImpl
     IntentFilter traffFilter07 = new IntentFilter();
     traffFilter07.addAction(AndroidTransport.ACTION_TRAFF_PUSH);
 
-    this.context.registerReceiver(this, traffFilter07);
+    if (!register(traffFilter07))
+      return;
 
-    // Broadcast a poll intent to all TraFF 0.7-only receivers
+    try
+    {
+      poll();
+    }
+    catch (RuntimeException e)
+    {
+      Logger.w(this.getClass().getSimpleName(), "Cannot poll sources", e);
+    }
+  }
+
+  /**
+   * Broadcasts a poll intent to all TraFF 0.7-only receivers.
+   */
+  private void poll()
+  {
     Intent outIntent = new Intent(AndroidTransport.ACTION_TRAFF_POLL);
-    pm = this.context.getPackageManager();
+    PackageManager pm = this.context.getPackageManager();
     List<ResolveInfo> receivers07 = pm.queryBroadcastReceivers(outIntent, 0);
     List<ResolveInfo> receivers08 = pm.queryBroadcastReceivers(new Intent(AndroidTransport.ACTION_TRAFF_GET_CAPABILITIES), 0);
     if (receivers07 != null)
@@ -87,16 +103,16 @@ public class SourceImplV0_7 extends SourceImpl
   @Override
   public void unsubscribe()
   {
-    this.context.unregisterReceiver(this);
+    unregister();
   }
 
   @Override
   public void onReceive(Context context, Intent intent)
   {
-    if (intent == null)
+    if (intent == null || !isRegistered())
       return;
 
-    if (intent.getAction().equals(AndroidTransport.ACTION_TRAFF_PUSH))
+    if (AndroidTransport.ACTION_TRAFF_PUSH.equals(intent.getAction()))
     {
       /* 0.7 feed */
       String packageName = intent.getStringExtra(AndroidTransport.EXTRA_PACKAGE);
@@ -108,8 +124,9 @@ public class SourceImplV0_7 extends SourceImpl
        */
       if (packageName != null)
       {
+        PackageManager pm = context.getPackageManager();
         for (ResolveInfo info : pm.queryBroadcastReceivers(new Intent(AndroidTransport.ACTION_TRAFF_GET_CAPABILITIES), 0))
-          if (packageName.equals(info.resolvePackageName))
+          if (info.activityInfo != null && packageName.equals(info.activityInfo.packageName))
             return;
       }
       String feed = intent.getStringExtra(AndroidTransport.EXTRA_FEED);
