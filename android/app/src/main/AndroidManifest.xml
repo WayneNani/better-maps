@@ -494,6 +494,30 @@
     <activity
       android:name="app.organicmaps.settings.RoutingOptionsActivity"
       android:label="@string/routing_options_title"/>
+    <!-- better-maps: all own servers at one place. -->
+    <activity
+      android:name="app.organicmaps.settings.server.OwnServerActivity"
+      android:configChanges="orientation|screenLayout|screenSize"
+      android:exported="false"
+      android:label="@string/own_server_title"
+      android:parentActivityName="app.organicmaps.MwmActivity"/>
+    <!-- better-maps: setup code of an own server (QR code scanned with the camera app). Any web page can open it, so it
+         only leads to a confirmation dialog. The link contains tokens: it must not stay in the recent apps. -->
+    <activity
+      android:name="app.organicmaps.settings.server.ServerSetupLinkActivity"
+      android:excludeFromRecents="true"
+      android:exported="true"
+      android:label="@string/own_server_title"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="bettermaps" android:host="server-setup"/>
+      </intent-filter>
+    </activity>
     <activity
       android:name="app.organicmaps.settings.TransitSettingsActivity"
       android:label="@string/transit_settings_title"

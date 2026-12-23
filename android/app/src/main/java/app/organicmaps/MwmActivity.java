@@ -132,6 +132,7 @@ import app.organicmaps.search.route.RouteSearchFragment;
 import app.organicmaps.search.route.RouteSearchSettings;
 import app.organicmaps.settings.RoutingOptionsActivity;
 import app.organicmaps.settings.SettingsActivity;
+import app.organicmaps.settings.server.OwnServerActivity;
 import app.organicmaps.transit.OnlineTransitRouter;
 import app.organicmaps.transit.SavedConnection;
 import app.organicmaps.transit.TransitServices;
@@ -340,6 +341,13 @@ public class MwmActivity extends BaseMwmFragmentActivity
     if (intent == null || intent.getBooleanExtra(EXTRA_CONSUMED, false))
       return;
     intent.putExtra(EXTRA_CONSUMED, true);
+
+    // better-maps: a setup code was opened while the app was not running.
+    if (OwnServerActivity.isSetupRequest(intent))
+    {
+      OwnServerActivity.start(this);
+      return;
+    }
 
     final String savedConnection = intent.getStringExtra(EXTRA_SAVED_CONNECTION);
     if (savedConnection != null)

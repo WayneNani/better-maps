@@ -67,6 +67,14 @@
       app:icon="@drawable/ic_traffic"
       android:summary="@string/prefs_group_traffic_summary" />
 
+  <!-- better-maps: addresses and tokens of all own servers at one place, setup code. -->
+  <PreferenceScreen
+    android:key="pref_screen_own_server"
+    android:title="@string/own_server_title"
+    app:fragment="app.organicmaps.settings.server.OwnServerSettingsFragment"
+    app:icon="@drawable/ic_server"
+    android:summary="@string/own_server_summary" />
+
   <PreferenceScreen
     android:key="pref_screen_power"
     android:title="@string/power_management"
