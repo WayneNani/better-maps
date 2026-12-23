@@ -91,6 +91,48 @@ public class TransitItemFactoryTest
     assertEquals("23:50", item.getDeparture());
     assertEquals("00:20", item.getArrival());
     assertEquals(1, item.getArrivalDayOffset());
+    // The day is a weekday: "+1" would look like a delay.
+    assertEquals("Mo.", item.getArrivalDay());
+    assertEquals("00:20 Mo.", item.getArrivalWithDay());
+    assertEquals("00:20 (Montag)", item.getArrivalSpoken());
+    assertEquals("23:50 – 00:20 Mo. · 30 min · direct", TransitSheet.title(item));
+  }
+
+  @Test
+  public void spokenTimesTellDayAndDelayInWords()
+  {
+    final ItineraryItem item = mFactory.itinerary(Fixtures.s5("a", 29));
+    assertNull(item.getArrivalDay());
+    assertEquals("17:46", item.getArrivalWithDay());
+    assertEquals("17:29 (2 min late)", item.getDepartureSpoken());
+
+    final TransitFormatter formatter = mFactory.getFormatter();
+    assertEquals("00:23 (Wednesday, 5 min late)",
+                 formatter.spokenTime("00:23", "Wednesday", formatter.delay(300L, true)));
+    assertEquals("10:00 (1 min early)", formatter.spokenTime("10:00", null, formatter.delay(-60L, true)));
+    assertEquals("10:00 (on time)", formatter.spokenTime("10:00", null, formatter.delay(0L, true)));
+    assertEquals("10:00", formatter.spokenTime("10:00", null, formatter.delay(null, true)));
+  }
+
+  @Test
+  public void busAndTramHaveStopsTrainsHavePlatforms()
+  {
+    final TransitMode[] modes = {TransitMode.BUS, TransitMode.COACH, TransitMode.TRAM, TransitMode.SUBURBAN,
+                                 TransitMode.SUBWAY, TransitMode.REGIONAL_RAIL};
+    final String[] expected = {"Stop A1", "Stop A1", "Stop A1", "Pl. A1", "Pl. A1", "Pl. A1"};
+    for (int i = 0; i < modes.length; ++i)
+    {
+      final TransitItinerary itinerary =
+          itinerary("p", leg(modes[i])
+                             .from(place("Hbf").track("A1", "A1").build())
+                             .to(place("B").track("A1", "A1").build())
+                             .times(t("2026-10-25T16:00:00Z"), t("2026-10-25T16:20:00Z"))
+                             .build());
+      assertEquals("Hbf · " + expected[i], mFactory.itinerary(itinerary).getBoarding());
+      final LegItem leg = mFactory.legs(itinerary, Collections.emptySet()).get(0);
+      assertEquals(expected[i], leg.getFromTrack());
+      assertEquals(expected[i], leg.getToTrack());
+    }
   }
 
   @Test
@@ -168,7 +210,7 @@ public class TransitItemFactoryTest
     assertEquals("S Hackescher Markt", item.getDirection());
     assertEquals("17:05", item.getTime());
     assertEquals("+4", item.getDelay().getText());
-    assertEquals("Pl. 3", item.getTrack());
+    assertEquals("Stop 3", item.getTrack());
     assertTrue(item.isTrackChanged());
     assertFalse(item.isCancelled());
 

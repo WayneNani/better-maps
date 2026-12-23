@@ -39,6 +39,8 @@ public final class TransitFormatter
   private final DateTimeFormatter mDateFormat;
   @NonNull
   private final DateTimeFormatter mWeekdayFormat;
+  @NonNull
+  private final DateTimeFormatter mLongWeekdayFormat;
   // Short weekday and date, e.g. "Fr., 14. Nov.", and with the year for another year.
   @NonNull
   private final DateTimeFormatter mShortDateFormat;
@@ -70,6 +72,7 @@ public final class TransitFormatter
     mZoneFormat = DateTimeFormatter.ofPattern("z", locale);
     mDateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale);
     mWeekdayFormat = DateTimeFormatter.ofPattern("EEE", locale);
+    mLongWeekdayFormat = DateTimeFormatter.ofPattern("EEEE", locale);
   }
 
   @NonNull
@@ -143,6 +146,34 @@ public final class TransitFormatter
   {
     final ZonedDateTime date = time.atZone(zoneOf(timeZone));
     return mWeekdayFormat.format(date) + ", " + mDateFormat.format(date.toLocalDate());
+  }
+
+  /** Weekday in the stop's zone, e.g. "Wed" or "Wednesday". */
+  @NonNull
+  public String formatWeekday(@NonNull Instant time, @Nullable String timeZone, boolean inFull)
+  {
+    return (inFull ? mLongWeekdayFormat : mWeekdayFormat).format(time.atZone(zoneOf(timeZone)));
+  }
+
+  /**
+   * A formatted time for screen readers with the day (if given) and the delay in words, e.g. "00:23 (Wednesday, 5
+   * minutes late)".
+   */
+  @NonNull
+  public String spokenTime(@NonNull String time, @Nullable String day, @NonNull Delay delay)
+  {
+    final String delayText = switch (delay.getStatus())
+    {
+      case LATE -> mTexts.late(delay.getMinutes());
+      case EARLY -> mTexts.early(Math.abs(delay.getMinutes()));
+      case ON_TIME -> mTexts.onTime();
+      case UNKNOWN -> null;
+    };
+    if (day == null && delayText == null)
+      return time;
+    if (day != null && delayText != null)
+      return time + " (" + day + ", " + delayText + ")";
+    return time + " (" + (day != null ? day : delayText) + ")";
   }
 
   /** Calendar days between two instants in the given zone, e.g. 1 for an arrival after midnight. */

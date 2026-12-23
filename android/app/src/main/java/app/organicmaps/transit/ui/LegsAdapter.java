@@ -356,7 +356,9 @@ final class LegsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
           final View row = inflater.inflate(R.layout.item_transit_stop, mStops, false);
           final TextView time = row.findViewById(R.id.stop_time);
           final TextView name = row.findViewById(R.id.stop_name);
-          TransitViews.bindTime(time, null, stop.getTime(), stop.getDelay(), stop.isCancelled());
+          final String delay = stop.getDelay().getText();
+          TransitViews.bindTime(time, null, delay.isEmpty() ? stop.getTime() : stop.getTime() + " " + delay,
+                                stop.getDelay(), stop.isCancelled());
           name.setText(stop.getName());
           TransitViews.setStrikeThrough(name, stop.isCancelled());
           mStops.addView(row);

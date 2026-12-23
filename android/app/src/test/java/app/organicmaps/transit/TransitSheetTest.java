@@ -41,7 +41,7 @@ public class TransitSheetTest
     final TransitProviderRegistry registry = new TransitProviderRegistry(Runnable::run, () -> 0L, () -> true);
     registry.register(mProvider, TransitProviderRegistry.PRIORITY_DEFAULT);
     final SavedConnectionsStore saved =
-        new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, () -> NOW);
+        new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, Runnable::run, () -> NOW);
     mPresenter =
         new TransitConnectionsPresenter(registry, app.organicmaps.sdk.transit.TransitRoutingOptions::defaults,
                                         new TransitItemFactory(Fixtures.formatter()),

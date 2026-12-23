@@ -29,9 +29,23 @@ public interface TransitTexts
   @NonNull
   String arriveBy(@NonNull String time);
 
-  /** E.g. "Platform 3". */
+  /** Platform of a train, e.g. "Pl. 3". */
   @NonNull
   String track(@NonNull String track);
+
+  /** Where a bus or tram stops, e.g. "Stop A1" (German "Steig", not "Gleis"). */
+  @NonNull
+  String busStop(@NonNull String track);
+
+  /** Delay in words for screen readers, e.g. "3 minutes late". */
+  @NonNull
+  String late(long minutes);
+
+  @NonNull
+  String early(long minutes);
+
+  @NonNull
+  String onTime();
 
   /** E.g. "Walk 5 min (350 m)"; distance may be empty. */
   @NonNull

@@ -35,7 +35,7 @@ public class UpcomingConnectionTest
   @Before
   public void setUp()
   {
-    mStore = new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run,
+    mStore = new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, Runnable::run,
                                        () -> t("2026-10-25T12:00:00Z"));
   }
 

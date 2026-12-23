@@ -68,6 +68,12 @@ public final class ConnectionsState
   @Nullable
   AlternativesItem mAlternatives;
   boolean mCanChooseAlternatives;
+  @Nullable
+  String mUpdatedAt;
+  boolean mOutdated;
+  boolean mRefreshing;
+  @Nullable
+  TransitError mRefreshError;
 
   ConnectionsState(@NonNull Screen screen, @NonNull String timeLabel, boolean arriveBy, boolean loading,
                    boolean loadingEarlier, boolean loadingLater, @Nullable TransitError error,
@@ -110,6 +116,32 @@ public final class ConnectionsState
   public boolean isFarAhead()
   {
     return mFarAhead;
+  }
+
+  /** When the shown connections came from the server, e.g. "23:34"; null for saved ones and without a result. */
+  @Nullable
+  public String getUpdatedAt()
+  {
+    return mUpdatedAt;
+  }
+
+  /** The delays may have changed since: the data is some minutes old or refreshing failed. */
+  public boolean isOutdated()
+  {
+    return mOutdated;
+  }
+
+  /** A refresh is running while the connections are shown. */
+  public boolean isRefreshing()
+  {
+    return mRefreshing;
+  }
+
+  /** Why the last refresh failed, e.g. {@link TransitError#NETWORK} without a connection; null if it did not. */
+  @Nullable
+  public TransitError getRefreshError()
+  {
+    return mRefreshError;
   }
 
   @NonNull

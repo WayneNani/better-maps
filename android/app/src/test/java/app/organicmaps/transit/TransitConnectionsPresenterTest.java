@@ -50,7 +50,8 @@ public class TransitConnectionsPresenterTest
   @Before
   public void setUp()
   {
-    mSaved = new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, () -> NOW);
+    mSaved =
+        new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, Runnable::run, () -> NOW);
     mRegistry = new TransitProviderRegistry(Runnable::run, () -> 0L, () -> mOnline);
     mRegistry.register(mProvider, TransitProviderRegistry.PRIORITY_DEFAULT);
     mPresenter = new TransitConnectionsPresenter(mRegistry,

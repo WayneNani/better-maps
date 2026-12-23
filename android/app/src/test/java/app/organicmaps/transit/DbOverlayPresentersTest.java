@@ -295,7 +295,7 @@ public class DbOverlayPresentersTest
           @Override
           public void clear()
           {}
-        }, () -> ConnectionsState.ViewMode.LIST, new SavedConnectionsStore(file, Runnable::run, () -> at("05:00")));
+        }, () -> ConnectionsState.ViewMode.LIST, new SavedConnectionsStore(file, Runnable::run, Runnable::run, () -> at("05:00")));
     p.setDbOverlay(source());
     final List<ConnectionsState> rendered = new ArrayList<>();
     p.attach(rendered::add);

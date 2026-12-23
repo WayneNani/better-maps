@@ -86,7 +86,7 @@ public final class TransitSheet
   @NonNull
   public static String title(@NonNull ItineraryItem item)
   {
-    final String times = item.getDeparture() + " – " + item.getArrival() + " · " + item.getDuration();
+    final String times = item.getDeparture() + " – " + item.getArrivalWithDay() + " · " + item.getDuration();
     return item.isWalkOnly() ? times : times + " · " + item.getTransfers();
   }
 }

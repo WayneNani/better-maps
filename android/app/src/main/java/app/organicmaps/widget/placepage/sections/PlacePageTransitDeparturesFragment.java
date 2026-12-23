@@ -121,7 +121,11 @@ public class PlacePageTransitDeparturesFragment
     UiUtils.showIf(status == DeparturesState.Status.LOADING || state.isRefreshing(), mProgress);
 
     final TransitError error = state.getError();
-    if (status == DeparturesState.Status.ERROR && error != null)
+    final boolean outdated = status == DeparturesState.Status.CONTENT && error != null;
+    if (outdated && state.getUpdatedAt() != null)
+      UiUtils.setTextAndHideIfEmpty(mStatus, getString(R.string.transit_not_refreshed,
+                                                       getString(TransitViews.errorText(error)), state.getUpdatedAt()));
+    else if (status == DeparturesState.Status.ERROR && error != null)
       UiUtils.setTextAndHideIfEmpty(mStatus, getString(TransitViews.errorText(error)));
     else if (status == DeparturesState.Status.EMPTY)
       UiUtils.setTextAndHideIfEmpty(mStatus,

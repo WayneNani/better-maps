@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 import app.organicmaps.R;
 import app.organicmaps.transit.AlternativesItem;
@@ -53,6 +54,7 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
   void setState(@NonNull ConnectionsState state)
   {
+    final List<String> before = rowKeys();
     mItems = state.getItems();
     mShowEarlier = state.canLoadEarlier() || state.isLoadingEarlier();
     mShowLater = state.canLoadLater() || state.isLoadingLater();
@@ -60,7 +62,49 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
     mLoadingLater = state.isLoadingLater();
     mAlternatives = state.getAlternatives();
     mCanChoose = state.canChooseAlternatives();
-    notifyDataSetChanged();
+    final List<String> after = rowKeys();
+    // Keeps the visible rows in place when departed connections go or new ones come; every row is bound again.
+    DiffUtil
+        .calculateDiff(new DiffUtil.Callback() {
+          @Override
+          public int getOldListSize()
+          {
+            return before.size();
+          }
+
+          @Override
+          public int getNewListSize()
+          {
+            return after.size();
+          }
+
+          @Override
+          public boolean areItemsTheSame(int oldPosition, int newPosition)
+          {
+            return before.get(oldPosition).equals(after.get(newPosition));
+          }
+
+          @Override
+          public boolean areContentsTheSame(int oldPosition, int newPosition)
+          {
+            return false;
+          }
+        }, false)
+        .dispatchUpdatesTo(this);
+  }
+
+  /** Identity of each row: the rides of a connection, or a paging button. */
+  @NonNull
+  private List<String> rowKeys()
+  {
+    final List<String> result = new ArrayList<>(getItemCount());
+    if (mShowEarlier)
+      result.add("earlier");
+    for (ItineraryItem item : mItems)
+      result.add(item.getRidesKey());
+    if (mShowLater)
+      result.add("later");
+    return result;
   }
 
   @Override
@@ -307,11 +351,7 @@ final class ConnectionsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHol
 
     void bind(@NonNull ItineraryItem item)
     {
-      TransitViews.bindTime(mDeparture, mDepartureDelay, item.getDeparture(), item.getDepartureDelay(),
-                            item.isCancelled());
-      final String arrival =
-          item.getArrivalDayOffset() > 0 ? item.getArrival() + " +" + item.getArrivalDayOffset() : item.getArrival();
-      TransitViews.bindTime(mArrival, mArrivalDelay, arrival, item.getArrivalDelay(), item.isCancelled());
+      TransitViews.bindTimes(mDeparture, mDepartureDelay, mArrival, mArrivalDelay, item);
       mDuration.setText(item.isWalkOnly() ? item.getDuration() : item.getDuration() + " · " + item.getTransfers());
       mBar.setTimeline(item.getTimeline());
 

@@ -51,7 +51,42 @@ public class SavedConnectionsStoreTest
         command.run();
       else
         mPendingWrites.add(command);
-    }, () -> mNow);
+    }, Runnable::run, () -> mNow);
+  }
+
+  @Test
+  public void readsInTheBackgroundAndTellsTheListeners()
+  {
+    save(store(), Fixtures.s5("a", 29));
+    mWriteImmediately = false;
+    final SavedConnectionsStore store = store();
+    final int[] calls = {0};
+    store.addListener(() -> ++calls[0]);
+    assertFalse(store.load());
+    // Asked again, e.g. by a second screen: still one read.
+    assertFalse(store.load());
+    assertEquals(1, mPendingWrites.size());
+    assertEquals(0, calls[0]);
+
+    mPendingWrites.remove(0).run();
+    assertEquals(1, calls[0]);
+    assertTrue(store.load());
+    assertEquals(1, store.size());
+  }
+
+  @Test
+  public void changesBeforeTheBackgroundReadAreKept()
+  {
+    save(store(), Fixtures.s5("a", 29));
+    mWriteImmediately = false;
+    final SavedConnectionsStore store = store();
+    assertFalse(store.load());
+    save(store, Fixtures.s5("b", 39));
+    assertEquals(2, store.size());
+    for (Runnable r : new ArrayList<>(mPendingWrites))
+      r.run();
+    assertEquals(2, store.size());
+    assertEquals(2, store().size());
   }
 
   @NonNull

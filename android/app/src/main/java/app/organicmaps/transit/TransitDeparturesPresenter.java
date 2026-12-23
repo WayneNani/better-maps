@@ -149,8 +149,14 @@ public final class TransitDeparturesPresenter
 
     final boolean keepContent = refresh && mState.mStatus == DeparturesState.Status.CONTENT;
     if (keepContent)
-      setState(new DeparturesState(DeparturesState.Status.CONTENT, mState.mStopName, mState.mItems, null, true,
-                                   mState.mUpdatedAt, mState.mProviderName, mState.mAttributionUrl));
+    {
+      // An error of the last refresh stays until this one succeeds.
+      final DeparturesState state =
+          new DeparturesState(DeparturesState.Status.CONTENT, mState.mStopName, mState.mItems, mState.mError, true,
+                              mState.mUpdatedAt, mState.mProviderName, mState.mAttributionUrl);
+      state.mDbUsed = mState.mDbUsed;
+      setState(state);
+    }
     else
       setState(new DeparturesState(DeparturesState.Status.LOADING, null, Collections.emptyList(), null, false, null,
                                    providerName(null), attributionUrl(null)));
@@ -205,6 +211,16 @@ public final class TransitDeparturesPresenter
     if (kind == TransitError.DISABLED)
     {
       setState(DeparturesState.HIDDEN);
+      return;
+    }
+    // A failed refresh: the old departures with their time and the error, instead of nothing.
+    if (mState.mStatus == DeparturesState.Status.CONTENT && kind != TransitError.NO_RESULTS)
+    {
+      final DeparturesState state =
+          new DeparturesState(DeparturesState.Status.CONTENT, mState.mStopName, mState.mItems, kind, false,
+                              mState.mUpdatedAt, mState.mProviderName, mState.mAttributionUrl);
+      state.mDbUsed = mState.mDbUsed;
+      setState(state);
       return;
     }
     // No stop near the place: nothing to show, but say so instead of hiding silently.

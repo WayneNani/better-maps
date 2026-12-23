@@ -61,15 +61,14 @@
       android:textStyle="bold"
       tools:text="+2" />
 
-    <Space
-      android:layout_width="0dp"
-      android:layout_height="0dp"
-      android:layout_weight="1" />
-
+    <!-- Takes the rest of the line and wraps with large fonts, so that the times stay complete. -->
     <com.google.android.material.textview.MaterialTextView
       android:id="@+id/duration"
-      android:layout_width="wrap_content"
+      android:layout_width="0dp"
       android:layout_height="wrap_content"
+      android:layout_marginStart="@dimen/margin_half"
+      android:layout_weight="1"
+      android:gravity="end"
       android:textAppearance="@style/MwmTextAppearance.Body3"
       tools:text="17 min · Direct" />
   </LinearLayout>
@@ -102,7 +101,7 @@
       android:layout_height="wrap_content"
       android:layout_weight="1"
       android:ellipsize="end"
-      android:maxLines="2"
+      android:maxLines="3"
       android:textAppearance="@style/MwmTextAppearance.Body3"
       tools:text="S+U Berlin Hauptbahnhof · Pl. 15" />
 
@@ -235,6 +234,7 @@
       <com.google.android.material.button.MaterialButton
         android:id="@+id/alternatives_undo"
         style="@style/Widget.Material3.Button.TextButton"
+        android:textColor="@color/base_accent"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:minHeight="44dp"

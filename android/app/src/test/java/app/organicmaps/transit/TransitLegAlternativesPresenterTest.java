@@ -47,7 +47,7 @@ public class TransitLegAlternativesPresenterTest
   @Before
   public void setUp()
   {
-    mSaved = new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, () -> NOW);
+    mSaved = new SavedConnectionsStore(new File(mFolder.getRoot(), "saved.json"), Runnable::run, Runnable::run, () -> NOW);
     final TransitProviderRegistry registry = new TransitProviderRegistry(Runnable::run, () -> 0L, () -> true);
     registry.register(mProvider, TransitProviderRegistry.PRIORITY_DEFAULT);
     mPresenter = new TransitConnectionsPresenter(

@@ -5,6 +5,9 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.res.Configuration;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,18 +15,23 @@ import android.view.ViewTreeObserver;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import app.organicmaps.R;
 import app.organicmaps.sdk.routing.RoutingController;
 import app.organicmaps.settings.TransitSettingsActivity;
 import app.organicmaps.transit.AlternativesItem;
 import app.organicmaps.transit.ChangeItem;
+import app.organicmaps.transit.ConnectionsMerge;
 import app.organicmaps.transit.ConnectionsState;
 import app.organicmaps.transit.ItineraryItem;
 import app.organicmaps.transit.TransitConnectionsPresenter;
@@ -33,6 +41,7 @@ import app.organicmaps.transit.TransitSheet;
 import app.organicmaps.util.UiUtils;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.button.MaterialButtonToggleGroup;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -57,6 +66,10 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
   /** Share of the screen height the body (list, time grid, legs) takes in the half state. */
   private static final float HALF_HEIGHT_FRACTION = 0.45f;
   private static final long SETTLE_DURATION_MS = 220;
+  /** Below this height of a landscape screen the sheet is beside the map instead of covering it. */
+  private static final int SIDE_SHEET_MAX_SCREEN_HEIGHT_DP = 480;
+  /** How often the presenter looks whether something is due (departed connections, a refresh). */
+  private static final long TICK_MS = 15_000;
 
   @NonNull
   private final Activity mActivity;
@@ -90,6 +103,8 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
   private final View mRetry;
   private final MaxHeightRecyclerView mList;
   private final TextView mAttribution;
+  private final View mFooter;
+  private final View mRefresh;
   private final MaterialButtonToggleGroup mViewToggle;
   private final View mSavedList;
   private final MaterialButton mSave;
@@ -105,9 +120,24 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
   private ConnectionsState.Screen mScreen;
   // Set while the toggle is updated from the state, so that this is not taken for a user choice.
   private boolean mBinding;
-  // First connection in the time grid, to keep it in view when earlier ones are added.
-  @Nullable
-  private String mGridFirstKey;
+  // Connections in the time grid, to keep them in view when others are added in front or removed.
+  @NonNull
+  private List<String> mGridKeys = new ArrayList<>();
+  private final Handler mHandler = new Handler(Looper.getMainLooper());
+  private final Runnable mTick = this::tick;
+  private final DefaultLifecycleObserver mForeground = new DefaultLifecycleObserver() {
+    @Override
+    public void onResume(@NonNull LifecycleOwner owner)
+    {
+      tick();
+    }
+
+    @Override
+    public void onPause(@NonNull LifecycleOwner owner)
+    {
+      mHandler.removeCallbacks(mTick);
+    }
+  };
 
   @NonNull
   private TransitSheet.State mSheetState = TransitSheet.State.HALF;
@@ -165,6 +195,9 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     mRetry = panel.findViewById(R.id.transit_retry);
     mList = panel.findViewById(R.id.transit_list);
     mAttribution = panel.findViewById(R.id.transit_attribution);
+    mFooter = panel.findViewById(R.id.transit_footer);
+    mRefresh = panel.findViewById(R.id.transit_refresh);
+    mRefresh.setOnClickListener(v -> mPresenter.refresh());
     mViewToggle = panel.findViewById(R.id.transit_view_toggle);
     mSavedList = panel.findViewById(R.id.transit_saved_list);
     mSave = panel.findViewById(R.id.transit_save);
@@ -177,6 +210,8 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     mConnections = new ConnectionsAdapter(mPresenter);
     mLegs = new LegsAdapter(mPresenter);
     mList.setLayoutManager(new LinearLayoutManager(activity));
+    // Refreshed connections change in place.
+    mList.setItemAnimator(null);
     mHalfHeight = (int) (activity.getResources().getDisplayMetrics().heightPixels * HALF_HEIGHT_FRACTION);
     setBodyHeight(mHalfHeight);
 
@@ -284,23 +319,39 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
   public void show()
   {
     UiUtils.show(mPanel);
+    placeBesideMap(true);
     if (!mShown)
     {
       mShown = true;
       mPresenter.attach(this);
+      if (mActivity instanceof LifecycleOwner owner)
+        owner.getLifecycle().addObserver(mForeground);
     }
   }
 
   public void hide()
   {
     UiUtils.hide(mPanel);
+    placeBesideMap(false);
     if (mShown)
     {
       mShown = false;
       mPresenter.detach(this);
+      if (mActivity instanceof LifecycleOwner owner)
+        owner.getLifecycle().removeObserver(mForeground);
+      mHandler.removeCallbacks(mTick);
       cancelSettle();
       TransitMapViewport.reset(mActivity);
     }
+  }
+
+  /** Regular updates while the sheet is visible and the app in the foreground: nothing is asked in the background. */
+  private void tick()
+  {
+    mHandler.removeCallbacks(mTick);
+    mHandler.postDelayed(mTick, TICK_MS);
+    mPresenter.onTick(isSettling() || mPanel.isTouched() || mGrid.isDragging()
+                      || mList.getScrollState() != RecyclerView.SCROLL_STATE_IDLE);
   }
 
   @NonNull
@@ -440,7 +491,13 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     }
     scrollToAlternatives(state);
 
-    TransitViews.bindAttribution(mAttribution, null, state.getProviderName(), state.getAttributionUrl());
+    TransitViews.bindAttribution(
+        mAttribution, TransitViews.asOf(mActivity, state.getUpdatedAt(), state.isOutdated(), state.getRefreshError()),
+        state.getProviderName(), state.getAttributionUrl());
+    UiUtils.show(mFooter);
+    UiUtils.showIf(state.getUpdatedAt() != null, mRefresh);
+    mRefresh.setEnabled(!state.isRefreshing());
+    mRefresh.setAlpha(state.isRefreshing() ? 0.4f : 1f);
     updateCollapsedViews();
   }
 
@@ -470,7 +527,7 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     UiUtils.showIf(collapsed, mSummary);
     UiUtils.showIf(!collapsed, mHeader);
     if (collapsed)
-      UiUtils.hide(mPoints, mStatus, mSavedInfo, mAttribution, mList, mGridScroll, mGridHint);
+      UiUtils.hide(mPoints, mStatus, mSavedInfo, mFooter, mList, mGridScroll, mGridHint);
   }
 
   private void rerender()
@@ -581,6 +638,39 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     });
     mSettleAnimator = animator;
     animator.start();
+  }
+
+  /**
+   * On a phone in landscape the sheet would cover nearly the whole map. There it takes the left half (the frame at the
+   * bottom of the screen gets narrower), and start and destination share a row.
+   */
+  private void placeBesideMap(boolean shown)
+  {
+    final View frame = mActivity.findViewById(R.id.menu_frame);
+    if (frame == null)
+      return;
+    final Configuration config = mActivity.getResources().getConfiguration();
+    final boolean beside = shown && config.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        && config.screenHeightDp < SIDE_SHEET_MAX_SCREEN_HEIGHT_DP;
+    final int width = beside
+                        ? Math.min(mActivity.getResources().getDisplayMetrics().widthPixels / 2,
+                                   mActivity.getResources().getDimensionPixelSize(R.dimen.transit_side_sheet_max_width))
+                        : ViewGroup.LayoutParams.MATCH_PARENT;
+    final ViewGroup.LayoutParams params = frame.getLayoutParams();
+    if (params.width == width)
+      return;
+    params.width = width;
+    frame.setLayoutParams(params);
+
+    final LinearLayout rows = mPoints.findViewById(R.id.transit_points_rows);
+    rows.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+    for (View row : new View[] {mFrom, mTo})
+    {
+      final LinearLayout.LayoutParams rowParams = (LinearLayout.LayoutParams) row.getLayoutParams();
+      rowParams.width = beside ? 0 : ViewGroup.LayoutParams.MATCH_PARENT;
+      rowParams.weight = beside ? 1 : 0;
+      row.setLayoutParams(rowParams);
+    }
   }
 
   private boolean isSettling()
@@ -768,23 +858,22 @@ public final class OnlineTransitPanel implements TransitConnectionsPresenter.Vie
     mGrid.setData(items, state.getNow(), mFormatter, state.canLoadEarlier() || state.isLoadingEarlier(),
                   state.isLoadingEarlier(), state.canLoadLater() || state.isLoadingLater(), state.isLoadingLater(),
                   state.getAlternatives());
-    final String first = items.isEmpty() ? null : items.get(0).getKey();
-    if (first != null && !first.equals(mGridFirstKey))
+    final List<String> keys = new ArrayList<>(items.size());
+    for (ItineraryItem item : items)
+      keys.add(item.getRidesKey());
+    if (!keys.isEmpty() && !keys.equals(mGridKeys))
     {
-      // Earlier connections were added in front: keep the former first one in place. Otherwise a new search.
-      int shift = 0;
-      for (int i = 0; i < items.size(); ++i)
-        if (items.get(i).getKey().equals(mGridFirstKey))
-          shift = i;
-      final int x = shift * mGrid.getColumnStep();
+      // Earlier connections were added in front, or departed ones are gone: keep the others in place. Otherwise a new
+      // search.
+      final Integer shift = ConnectionsMerge.shift(mGridKeys, keys);
       mGridScroll.post(() -> {
-        if (x > 0)
-          mGridScroll.scrollBy(x, 0);
+        if (shift != null)
+          mGridScroll.scrollBy(shift * mGrid.getColumnStep(), 0);
         else
           mGridScroll.scrollTo(0, 0);
       });
     }
-    mGridFirstKey = first;
+    mGridKeys = keys;
     // A newly selected ride comes into view with its other departures, unless it is held: then it stays under the
     // finger, and its lane is beside it where there is room (see TimeGridView).
     final AlternativesItem alternatives = state.getAlternatives();

@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import app.organicmaps.sdk.transit.TransitDeparture;
 import app.organicmaps.sdk.transit.TransitItinerary;
 import app.organicmaps.sdk.transit.TransitLeg;
+import app.organicmaps.sdk.transit.TransitMode;
 import app.organicmaps.sdk.transit.TransitPlace;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -63,7 +64,7 @@ public final class TransitItemFactory
       boarding = mFormatter.placeName(first.getFrom());
       final String track = first.getFrom().getTrack();
       if (track != null && !track.isEmpty())
-        boarding += " · " + mFormatter.getTexts().track(track);
+        boarding += " · " + track(track, first.getMode());
     }
 
     final boolean transit = first != null;
@@ -77,6 +78,14 @@ public final class TransitItemFactory
         mFormatter.formatDuration(itinerary.getDurationSeconds()), mFormatter.formatTransfers(itinerary.getTransfers()),
         Collections.unmodifiableList(badges), boarding, itinerary.isCancelled(), !transit, itinerary.hasRealTime(),
         ItineraryTimeline.of(itinerary));
+    item.mRidesKey = ConnectionsMerge.key(itinerary);
+    if (item.mArrivalDayOffset > 0)
+    {
+      item.mArrivalDay = mFormatter.formatWeekday(itinerary.getEndTime(), endZone, false);
+      item.mArrivalDayLong = mFormatter.formatWeekday(itinerary.getEndTime(), endZone, true);
+    }
+    item.mDepartureSpoken = mFormatter.spokenTime(item.mDeparture, null, item.mDepartureDelay);
+    item.mArrivalSpoken = mFormatter.spokenTime(item.mArrival, item.mArrivalDayLong, item.mArrivalDelay);
     dbNote(item, itinerary);
     return item;
   }
@@ -130,7 +139,10 @@ public final class TransitItemFactory
     final LegChoices.Change change = choices.getChange(original);
     final ItineraryItem item = itinerary(change != null ? change.getCurrent() : original);
     if (change != null)
+    {
       item.mChange = change(change);
+      item.mRidesKey = ConnectionsMerge.key(original);
+    }
     return item;
   }
 
@@ -252,7 +264,8 @@ public final class TransitItemFactory
                        mFormatter.formatTime(leg.getEndTime(), to.getTimeZone()),
                        type == LegItem.Type.TRANSIT ? mFormatter.delay(leg.getArrivalDelaySeconds(), leg.isRealTime())
                                                     : TransitFormatter.Delay.UNKNOWN,
-                       track(from.getTrack()), from.isTrackChanged(), track(to.getTrack()), to.isTrackChanged(),
+                       track(from.getTrack(), leg.getMode()), from.isTrackChanged(),
+                       track(to.getTrack(), leg.getMode()), to.isTrackChanged(),
                        summary, Collections.unmodifiableList(stops), expanded && !stops.isEmpty(), leg.isCancelled(),
                        leg.getAlerts(), leg.getAgencyName());
     if (leg.getRealtimeSource() != null)
@@ -278,7 +291,7 @@ public final class TransitItemFactory
     final DepartureItem item = new DepartureItem(badge(departure), direction, departure.isShortened(),
                              mFormatter.formatTime(departure.getDeparture(), place.getTimeZone()),
                              mFormatter.delay(departure.getDelaySeconds(), departure.isRealTime()),
-                             track(place.getTrack()), place.isTrackChanged(), departure.isCancelled());
+                             track(place.getTrack(), departure.getMode()), place.isTrackChanged(), departure.isCancelled());
     if (departure.getRealtimeSource() != null)
     {
       item.mSource = mFormatter.getTexts().dbSource();
@@ -288,8 +301,14 @@ public final class TransitItemFactory
   }
 
   @Nullable
-  private String track(@Nullable String track)
+  private String track(@Nullable String track, @NonNull TransitMode mode)
   {
-    return track == null || track.isEmpty() ? null : mFormatter.getTexts().track(track);
+    if (track == null || track.isEmpty())
+      return null;
+    return switch (mode)
+    {
+      case BUS, COACH, TRAM -> mFormatter.getTexts().busStop(track);
+      default -> mFormatter.getTexts().track(track);
+    };
   }
 }

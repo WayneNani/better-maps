@@ -98,6 +98,9 @@ public class SavedConnectionsFragment extends Fragment implements SavedConnectio
 
   private void refresh()
   {
+    // Read in the background the first time; the store calls again then.
+    if (!mStore.load())
+      return;
     mAdapter.setEntries(mStore.getAll(), Instant.now());
     UiUtils.showIf(mAdapter.mEntries.isEmpty(), mEmpty);
   }
@@ -161,7 +164,9 @@ public class SavedConnectionsFragment extends Fragment implements SavedConnectio
     private final View mPast;
     private final TextView mRoute;
     private final TextView mDeparture;
+    private final TextView mDepartureDelay;
     private final TextView mArrival;
+    private final TextView mArrivalDelay;
     private final TextView mDuration;
     private final ChipGroup mBadges;
     private final View mMore;
@@ -174,7 +179,9 @@ public class SavedConnectionsFragment extends Fragment implements SavedConnectio
       mPast = view.findViewById(R.id.saved_past);
       mRoute = view.findViewById(R.id.saved_route);
       mDeparture = view.findViewById(R.id.departure);
+      mDepartureDelay = view.findViewById(R.id.departure_delay);
       mArrival = view.findViewById(R.id.arrival);
+      mArrivalDelay = view.findViewById(R.id.arrival_delay);
       mDuration = view.findViewById(R.id.duration);
       mBadges = view.findViewById(R.id.badges);
       mMore = view.findViewById(R.id.saved_more);
@@ -191,10 +198,7 @@ public class SavedConnectionsFragment extends Fragment implements SavedConnectio
       // Past connections are of less interest.
       mContent.setAlpha(past ? 0.6f : 1f);
       mRoute.setText(getString(R.string.transit_from_to, saved.getFromName(), saved.getToName()));
-      TransitViews.bindTime(mDeparture, null, item.getDeparture(), item.getDepartureDelay(), item.isCancelled());
-      final String arrival =
-          item.getArrivalDayOffset() > 0 ? item.getArrival() + " +" + item.getArrivalDayOffset() : item.getArrival();
-      TransitViews.bindTime(mArrival, null, arrival, item.getArrivalDelay(), item.isCancelled());
+      TransitViews.bindTimes(mDeparture, mDepartureDelay, mArrival, mArrivalDelay, item);
       mDuration.setText(item.isWalkOnly() ? item.getDuration() : item.getDuration() + " · " + item.getTransfers());
 
       mBadges.removeAllViews();

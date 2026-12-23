@@ -86,12 +86,14 @@
     <com.google.android.material.button.MaterialButton
       android:id="@+id/transit_time"
       style="@style/Widget.Material3.Button.TextButton"
+      android:textColor="@color/base_accent"
       android:layout_width="0dp"
       android:layout_height="wrap_content"
       android:layout_weight="1"
       android:gravity="start|center_vertical"
       android:textAllCaps="false"
       app:icon="@drawable/ic_transit_schedule"
+      app:iconTint="@color/base_accent"
       tools:text="Depart now" />
 
     <!-- Times of the connection in the detail view, and whether the user changed a ride. -->
@@ -179,6 +181,7 @@
       android:contentDescription="@string/transit_save"
       android:visibility="gone"
       app:icon="@drawable/ic_transit_bookmark"
+      app:iconTint="@color/base_accent"
       tools:visibility="visible" />
 
     <com.google.android.material.button.MaterialButton
@@ -204,6 +207,7 @@
     tools:visibility="visible">
 
     <LinearLayout
+      android:id="@+id/transit_points_rows"
       android:layout_width="0dp"
       android:layout_height="wrap_content"
       android:layout_weight="1"
@@ -223,7 +227,8 @@
         <com.google.android.material.textview.MaterialTextView
           android:layout_width="wrap_content"
           android:layout_height="wrap_content"
-          android:minWidth="48dp"
+          android:layout_marginEnd="@dimen/margin_half"
+          android:minWidth="40dp"
           android:importantForAccessibility="no"
           android:text="@string/transit_from_label"
           android:textAppearance="@style/MwmTextAppearance.Body3"
@@ -254,7 +259,8 @@
         <com.google.android.material.textview.MaterialTextView
           android:layout_width="wrap_content"
           android:layout_height="wrap_content"
-          android:minWidth="48dp"
+          android:layout_marginEnd="@dimen/margin_half"
+          android:minWidth="40dp"
           android:importantForAccessibility="no"
           android:text="@string/transit_to_label"
           android:textAppearance="@style/MwmTextAppearance.Body3"
@@ -311,6 +317,7 @@
     <com.google.android.material.button.MaterialButton
       android:id="@+id/transit_retry"
       style="@style/Widget.Material3.Button.TextButton"
+      android:textColor="@color/base_accent"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:text="@string/transit_retry" />
@@ -339,6 +346,7 @@
     <com.google.android.material.button.MaterialButton
       android:id="@+id/transit_search_again"
       style="@style/Widget.Material3.Button.TextButton"
+      android:textColor="@color/base_accent"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:text="@string/transit_search_again"
@@ -443,15 +451,37 @@
     android:layout_height="wrap_content"
     android:scrollbars="vertical" />
 
-  <com.google.android.material.textview.MaterialTextView
-    android:id="@+id/transit_attribution"
+  <!-- Age of the data ("As of 23:34", also whether refreshing failed), the source and the refresh button. -->
+  <LinearLayout
+    android:id="@+id/transit_footer"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:minHeight="32dp"
     android:gravity="center_vertical"
+    android:minHeight="40dp"
+    android:orientation="horizontal"
     android:paddingStart="@dimen/margin_base"
-    android:paddingEnd="@dimen/margin_base"
-    android:paddingBottom="@dimen/margin_quarter"
-    android:textAppearance="@style/MwmTextAppearance.Body4"
-    tools:text="Data: Transitous and sources" />
+    android:paddingEnd="@dimen/margin_half">
+
+    <com.google.android.material.textview.MaterialTextView
+      android:id="@+id/transit_attribution"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:textAppearance="@style/MwmTextAppearance.Body4"
+      tools:text="As of 23:34 · Data: Transitous and sources" />
+
+    <com.google.android.material.button.MaterialButton
+      android:id="@+id/transit_refresh"
+      style="@style/Widget.Material3.Button.IconButton"
+      android:layout_width="48dp"
+      android:layout_height="40dp"
+      android:contentDescription="@string/transit_refresh"
+      android:insetTop="0dp"
+      android:insetBottom="0dp"
+      android:minHeight="0dp"
+      android:visibility="gone"
+      app:icon="@drawable/ic_transit_refresh"
+      app:iconTint="?iconTint"
+      tools:visibility="visible" />
+  </LinearLayout>
 </app.organicmaps.transit.ui.TransitSheetLayout>
