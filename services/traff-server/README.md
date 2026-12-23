@@ -160,8 +160,9 @@ podman run --rm -p 127.0.0.1:8080:8080 -e TRAFF_INSECURE_NO_AUTH=1 -e TRAFF_AUTO
 Das Image ist mehrstufig gebaut, enthält nur das statische Binary (ca. 11 MB, `distroless/static`) und läuft
 als Benutzer 65532 (non-root).
 
-Der erste vollständige Abruf aller Autobahnen dauert wegen der Drosselung etwa 1,5–2 Minuten
-(rund 110 Autobahnen × 3 Dienste, mindestens 250 ms Abstand zwischen zwei Anfragen). Bis dahin sind die Feeds leer.
+Der erste vollständige Abruf aller Autobahnen dauert wegen der Drosselung gut 80 Sekunden (rund 110 Autobahnen ×
+3 Dienste, mindestens 250 ms Abstand zwischen den Starts zweier Anfragen, höchstens 3 gleichzeitig). Bis dahin fehlen
+die Autobahnmeldungen; die anderen Quellen laufen unabhängig davon.
 
 ## Konfiguration
 
@@ -179,7 +180,9 @@ Jede Option gibt es als Flag und als Umgebungsvariable; das Flag hat Vorrang.
 | `-autobahn` | `TRAFF_AUTOBAHN_ENABLED` | `true` | Autobahn-Quelle ein/aus |
 | `-autobahn-url` | `TRAFF_AUTOBAHN_URL` | `https://verkehr.autobahn.de/o/autobahn` | Basis-URL der API |
 | `-autobahn-roads` | `TRAFF_AUTOBAHN_ROADS` | leer = alle | Kommaliste, z. B. `A7,A9` |
-| `-autobahn-request-interval` | `TRAFF_AUTOBAHN_REQUEST_INTERVAL` | `250ms` | Mindestabstand zwischen zwei API-Anfragen |
+| `-autobahn-request-interval` | `TRAFF_AUTOBAHN_REQUEST_INTERVAL` | `250ms` | Mindestabstand zwischen dem Start zweier API-Anfragen |
+| `-autobahn-parallel` | `TRAFF_AUTOBAHN_PARALLEL` | `3` | API-Anfragen gleichzeitig (1–8); der Mindestabstand gilt trotzdem |
+| `-source-max-age` | `TRAFF_SOURCE_MAX_AGE` | `60m` | So lange liefert der Server die letzten Daten einer ausgefallenen Quelle weiter (Autobahn: je Autobahn und Dienst), danach hebt er sie auf |
 | `-user-agent` | `TRAFF_USER_AGENT` | `better-maps-traff-server/0.1 (+…)` | User-Agent für Anfragen an die API |
 | `-subscription-ttl` | `TRAFF_SUBSCRIPTION_TTL` | `1h` | Abo verfällt nach dieser Zeit ohne Anfrage |
 | `-message-lease` | `TRAFF_MESSAGE_LEASE` | `30m` | `expiration_time` einer Meldung, wird verlängert, solange die Quelle sie meldet |
@@ -314,8 +317,22 @@ nur ein Teil darin, `PARTIALLY_COVERED` (der Client behandelt das wie `OK`).
 **Gültigkeit.** `receive_time` ist der Zeitpunkt, an dem der Server die Meldung zuerst gesehen hat,
 `update_time` die letzte Änderung. `expiration_time` ist eine Frist (Standard 30 min), die verlängert wird,
 solange die Quelle die Meldung weiter meldet. Verschwindet eine Meldung aus der Quelle, verschickt der Server
-eine Aufhebung. Fällt die Quelle aus, bleiben die letzten Daten bis zum Ablauf der Frist erhalten (Crowd-Quelle:
-nur bis zum Ablauf der Crowd-Daten, siehe unten).
+eine Aufhebung.
+
+**Ausfall einer Quelle.** Jede Quelle wird unabhängig von den anderen abgerufen, eine hängende bremst die anderen
+nicht. Schlägt ein Abruf fehl, liefert der Server die letzten Daten weiter, höchstens `source-max-age` (Standard
+60 min) lang, bei der Autobahn-API je Autobahn und Dienst; danach hebt er sie auf. (Crowd-Quelle: nur bis zum Ablauf
+der Crowd-Daten, siehe unten.) Nach 5 Fehlern in Folge (Netzfehler, Zeitüberschreitung, 5xx, 429) bricht eine Runde
+der Autobahn-API ab, der nächste Versuch kommt mit dem nächsten Abruf. `last_success` in `/status` ist der letzte
+Abruf mit (weitgehend, ≥ 90 % der Anfragen) aktuellen Daten; liegt er länger als die Hälfte von `source-max-age`
+(mindestens drei Abrufe) zurück, steht `stale` auf `true`. `details` der Autobahn-Quelle: `requests`, `failed`,
+`reused` (mit älteren Daten beantwortet), `missing` (nichts mehr da) und `oldest_reused_seconds`.
+
+**Frist und Wiederholungen.** Die Frist bleibt bei 30 min: Die App entfernt Meldungen nur bei einer Aufhebung oder
+nach Ablauf, nicht, weil sie in einem neuen vollständigen Feed fehlen. Nach einem Neustart der App (neues Abo)
+blieben Staus, die inzwischen aufgelöst sind, sonst so lange stehen wie die Frist. Unveränderte Meldungen schickt der
+Server alle ~15 min erneut, aber nur solche ohne Ende in der Zukunft, also vor allem Staus; Baustellen und Sperrungen
+mit `end_time` gelten beim Client bis dahin und werden nicht wiederholt.
 
 ### Abbildung der Autobahn-Daten
 

@@ -143,25 +143,39 @@ func (s *Store) Replace(source string, msgs []traff.Message, now time.Time) Upda
 		if old.Source != source || old.Cancelled() || seen[id] {
 			continue
 		}
-		e := &Entry{
-			Msg: traff.Message{
-				ID:             id,
-				ReceiveTime:    old.Msg.ReceiveTime,
-				UpdateTime:     nowT,
-				ExpirationTime: traff.NewTime(now.Add(s.tombstoneTTL)),
-				Cancellation:   true,
-			},
-			Source:    source,
-			BBox:      old.BBox,
-			HasBBox:   old.HasBBox,
-			RoadClass: old.RoadClass,
-		}
-		s.seq++
-		e.Version = s.seq
-		s.entries[id] = e
+		s.cancelLocked(old, now)
 		st.Cancelled++
 	}
 	return st
+}
+
+// Cancel turns the active messages with the given IDs into cancellations.
+func (s *Store) Cancel(ids []string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if e := s.entries[id]; e != nil && !e.Cancelled() {
+			s.cancelLocked(e, now)
+		}
+	}
+}
+
+func (s *Store) cancelLocked(old *Entry, now time.Time) {
+	s.seq++
+	s.entries[old.Msg.ID] = &Entry{
+		Msg: traff.Message{
+			ID:             old.Msg.ID,
+			ReceiveTime:    old.Msg.ReceiveTime,
+			UpdateTime:     traff.NewTime(now),
+			ExpirationTime: traff.NewTime(now.Add(s.tombstoneTTL)),
+			Cancellation:   true,
+		},
+		Version:   s.seq,
+		Source:    old.Source,
+		BBox:      old.BBox,
+		HasBBox:   old.HasBBox,
+		RoadClass: old.RoadClass,
+	}
 }
 
 // Purge removes expired messages and tombstones whose retention time has passed. Expired active

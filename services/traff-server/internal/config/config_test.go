@@ -108,6 +108,17 @@ func TestEnvironmentAndFlags(t *testing.T) {
 	}
 }
 
+func TestSourceLimits(t *testing.T) {
+	c, err := Parse(nil, env(nil), io.Discard)
+	if err != nil || c.SourceMaxAge != time.Hour || c.AutobahnParallel != 3 {
+		t.Errorf("defaults: %v %v, %v", c.SourceMaxAge, c.AutobahnParallel, err)
+	}
+	c, err = Parse([]string{"-autobahn-parallel", "2"}, env(map[string]string{"TRAFF_SOURCE_MAX_AGE": "90m"}), io.Discard)
+	if err != nil || c.SourceMaxAge != 90*time.Minute || c.AutobahnParallel != 2 {
+		t.Errorf("%v %v, %v", c.SourceMaxAge, c.AutobahnParallel, err)
+	}
+}
+
 func TestInvalidConfig(t *testing.T) {
 	cases := []struct {
 		args []string
@@ -119,6 +130,9 @@ func TestInvalidConfig(t *testing.T) {
 		{args: []string{"-poll-interval", "1s"}},
 		{args: []string{"-subscription-ttl", "10s"}},
 		{args: []string{"-message-lease", "5m"}},
+		{args: []string{"-source-max-age", "9m"}}, // less than two polls
+		{args: []string{"-autobahn-parallel", "0"}},
+		{env: map[string]string{"TRAFF_AUTOBAHN_PARALLEL": "9"}},
 		{args: []string{"-max-filters", "-1"}},
 		{args: []string{"-log-level", "loud"}},
 		{args: []string{"extra"}},

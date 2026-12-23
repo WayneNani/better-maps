@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/WayneNani/better-maps/services/traff-server/internal/source"
+	"github.com/WayneNani/better-maps/services/traff-server/internal/source/autobahn"
 	"github.com/WayneNani/better-maps/services/traff-server/internal/source/crowd"
 )
 
@@ -29,6 +31,8 @@ type Config struct {
 	AutobahnURL             string
 	AutobahnRoads           []string
 	AutobahnRequestInterval time.Duration
+	AutobahnParallel        int
+	SourceMaxAge            time.Duration
 	UserAgent               string
 	SubscriptionTTL         time.Duration
 	MessageLease            time.Duration
@@ -79,6 +83,8 @@ const (
 	DefaultPollInterval            = 5 * time.Minute
 	DefaultAutobahnURL             = "https://verkehr.autobahn.de/o/autobahn"
 	DefaultAutobahnRequestInterval = 250 * time.Millisecond
+	DefaultAutobahnParallel        = autobahn.DefaultParallel
+	DefaultSourceMaxAge            = source.DefaultMaxAge
 	DefaultUserAgent               = "better-maps-traff-server/0.1 (+https://github.com/WayneNani/better-maps)"
 	DefaultSubscriptionTTL         = time.Hour
 	DefaultMessageLease            = 30 * time.Minute
@@ -164,7 +170,9 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	fs.BoolVar(&c.AutobahnEnabled, "autobahn", boolEnv("TRAFF_AUTOBAHN_ENABLED", true), "enable the Autobahn API source (env TRAFF_AUTOBAHN_ENABLED)")
 	fs.StringVar(&c.AutobahnURL, "autobahn-url", envString(env, "TRAFF_AUTOBAHN_URL", DefaultAutobahnURL), "base URL of the Autobahn API (env TRAFF_AUTOBAHN_URL)")
 	roads := fs.String("autobahn-roads", envString(env, "TRAFF_AUTOBAHN_ROADS", ""), "comma-separated road IDs, empty = all (env TRAFF_AUTOBAHN_ROADS)")
-	fs.DurationVar(&c.AutobahnRequestInterval, "autobahn-request-interval", durEnv("TRAFF_AUTOBAHN_REQUEST_INTERVAL", DefaultAutobahnRequestInterval), "minimum pause between two Autobahn API requests (env TRAFF_AUTOBAHN_REQUEST_INTERVAL)")
+	fs.DurationVar(&c.AutobahnRequestInterval, "autobahn-request-interval", durEnv("TRAFF_AUTOBAHN_REQUEST_INTERVAL", DefaultAutobahnRequestInterval), "minimum time between the starts of two Autobahn API requests (env TRAFF_AUTOBAHN_REQUEST_INTERVAL)")
+	fs.IntVar(&c.AutobahnParallel, "autobahn-parallel", intEnv("TRAFF_AUTOBAHN_PARALLEL", DefaultAutobahnParallel), "Autobahn API requests under way at the same time, 1..8 (env TRAFF_AUTOBAHN_PARALLEL)")
+	fs.DurationVar(&c.SourceMaxAge, "source-max-age", durEnv("TRAFF_SOURCE_MAX_AGE", DefaultSourceMaxAge), "drop the data of a failing source (Autobahn: per road and service) after this time (env TRAFF_SOURCE_MAX_AGE)")
 	fs.StringVar(&c.UserAgent, "user-agent", envString(env, "TRAFF_USER_AGENT", DefaultUserAgent), "User-Agent for upstream requests (env TRAFF_USER_AGENT)")
 	fs.DurationVar(&c.SubscriptionTTL, "subscription-ttl", durEnv("TRAFF_SUBSCRIPTION_TTL", DefaultSubscriptionTTL), "subscriptions expire after this time without requests (env TRAFF_SUBSCRIPTION_TTL)")
 	fs.DurationVar(&c.MessageLease, "message-lease", durEnv("TRAFF_MESSAGE_LEASE", DefaultMessageLease), "expiration_time granted to messages, renewed while the source reports them (env TRAFF_MESSAGE_LEASE)")
@@ -213,6 +221,12 @@ func Parse(args []string, env func(string) string, out io.Writer) (Config, error
 	}
 	if c.MessageLease < c.PollInterval*2 {
 		errs = append(errs, errors.New("message lease must be at least twice the poll interval"))
+	}
+	if c.SourceMaxAge < c.PollInterval*2 {
+		errs = append(errs, errors.New("source max age must be at least twice the poll interval"))
+	}
+	if c.AutobahnParallel < 1 || c.AutobahnParallel > 8 {
+		errs = append(errs, errors.New("autobahn parallel must be 1..8"))
 	}
 	if c.AutobahnRequestInterval < 0 || c.MaxSubscriptions < 0 || c.MaxFilters < 0 || c.Datex2Interval < 0 ||
 		c.Datex2Horizon < 0 || c.Datex2Timeout <= 0 || c.DedupDistance <= 0 || c.DedupSpatialDistance < 0 ||
