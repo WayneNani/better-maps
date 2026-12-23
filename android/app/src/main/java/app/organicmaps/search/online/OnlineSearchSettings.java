@@ -3,8 +3,8 @@ package app.organicmaps.search.online;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import app.organicmaps.sdk.search.online.PhotonConfig;
+import app.organicmaps.sdk.util.ServerUrls;
 import app.organicmaps.transit.KeyValueStore;
-import java.util.Locale;
 
 /** Settings of the online search (Photon). Keys are shared with {@code prefs_online_search.xml}. */
 public final class OnlineSearchSettings
@@ -24,12 +24,15 @@ public final class OnlineSearchSettings
     mStore = store;
   }
 
-  /** Photon server; the default is the public instance. Invalid values fall back to the default. */
+  /**
+   * Photon server; the default is the public instance. Invalid values fall back to the default; a public server stored
+   * with http:// by an earlier version is used over https.
+   */
   @NonNull
   public String getServerUrl()
   {
-    final String url = mStore.getString(KEY_SERVER_URL, null);
-    return isValidServerUrl(url) ? normalizeServerUrl(url) : PhotonConfig.DEFAULT_URL;
+    final String url = ServerUrls.migrateStored(mStore.getString(KEY_SERVER_URL, null));
+    return url != null ? normalizeServerUrl(url) : PhotonConfig.DEFAULT_URL;
   }
 
   public boolean isDefaultServer()
@@ -37,15 +40,10 @@ public final class OnlineSearchSettings
     return getServerUrl().equals(PhotonConfig.DEFAULT_URL);
   }
 
+  /** https, plain http only for local addresses. */
   public static boolean isValidServerUrl(@Nullable String url)
   {
-    if (url == null)
-      return false;
-    final String trimmed = url.trim().toLowerCase(Locale.ROOT);
-    if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://"))
-      return false;
-    final String host = trimmed.substring(trimmed.indexOf("://") + 3);
-    return !host.isEmpty() && !host.startsWith("/") && !host.contains(" ");
+    return ServerUrls.isValid(url);
   }
 
   /** Removes white space, trailing slashes and a trailing "/api" (the endpoint is appended by the provider). */

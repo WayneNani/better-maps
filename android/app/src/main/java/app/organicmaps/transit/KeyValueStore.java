@@ -26,6 +26,12 @@ public interface KeyValueStore
 
   void putString(@NonNull String key, @Nullable String value);
 
+  /** Only needed for stores that take over an imported set of values. */
+  default void putStringSet(@NonNull String key, @NonNull Set<String> value)
+  {
+    throw new UnsupportedOperationException("putStringSet");
+  }
+
   void putInt(@NonNull String key, int value);
 
   void putLong(@NonNull String key, long value);
@@ -84,6 +90,12 @@ public interface KeyValueStore
       public void putString(@NonNull String key, @Nullable String value)
       {
         prefs.edit().putString(key, value).apply();
+      }
+
+      @Override
+      public void putStringSet(@NonNull String key, @NonNull Set<String> value)
+      {
+        prefs.edit().putStringSet(key, value).apply();
       }
 
       @Override

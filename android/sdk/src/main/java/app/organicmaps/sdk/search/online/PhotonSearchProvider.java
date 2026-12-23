@@ -3,6 +3,7 @@ package app.organicmaps.sdk.search.online;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
+import app.organicmaps.sdk.util.ResponseSizeLimit;
 import app.organicmaps.sdk.util.concurrency.AsyncResult;
 import java.io.IOException;
 import java.util.List;
@@ -33,6 +34,9 @@ public class PhotonSearchProvider implements OnlineSearchProvider
   public static final String ATTRIBUTION_URL = "https://www.openstreetmap.org/copyright";
   public static final String WEBSITE_URL = "https://photon.komoot.io/";
 
+  /** Largest response; an answer with 50 places has about 50 KB. */
+  private static final long MAX_RESPONSE_BYTES = 4L << 20;
+
   @NonNull
   private final PhotonConfig mConfig;
   @NonNull
@@ -59,6 +63,7 @@ public class PhotonSearchProvider implements OnlineSearchProvider
     mClient = httpClientBuilder.connectTimeout(config.getConnectTimeoutMs(), TimeUnit.MILLISECONDS)
                   .readTimeout(config.getReadTimeoutMs(), TimeUnit.MILLISECONDS)
                   .callTimeout(config.getCallTimeoutMs(), TimeUnit.MILLISECONDS)
+                  .addInterceptor(new ResponseSizeLimit(MAX_RESPONSE_BYTES))
                   .build();
     final HttpUrl base = HttpUrl.parse(config.getBaseUrl());
     if (base == null)
@@ -110,8 +115,7 @@ public class PhotonSearchProvider implements OnlineSearchProvider
       @Override
       public void onFailure(@NonNull Call call, @NonNull IOException e)
       {
-        result.fail(new OnlineSearchException(OnlineSearchException.Kind.NETWORK, 0, null,
-                                              "Network error: " + e.getMessage(), e));
+        result.fail(toException(e, 0));
       }
 
       @Override
@@ -150,6 +154,16 @@ public class PhotonSearchProvider implements OnlineSearchProvider
     return String.format(Locale.ROOT, "%." + OnlineSearchRequest.BIAS_DECIMALS + "f", value);
   }
 
+  @NonNull
+  private static OnlineSearchException toException(@NonNull IOException e, int code)
+  {
+    if (ResponseSizeLimit.isTooLarge(e))
+      return new OnlineSearchException(OnlineSearchException.Kind.INVALID_RESPONSE, code, null,
+                                       "Invalid response: " + e.getMessage(), e);
+    return new OnlineSearchException(OnlineSearchException.Kind.NETWORK, code, null, "Network error: " + e.getMessage(),
+                                     e);
+  }
+
   private static void handleResponse(@NonNull Response response, @NonNull AsyncResult<List<OnlineSearchResult>> result)
   {
     final int code = response.code();
@@ -162,8 +176,7 @@ public class PhotonSearchProvider implements OnlineSearchProvider
     catch (IOException e)
     {
       // E.g. a read timeout or a connection reset while reading the body.
-      result.fail(new OnlineSearchException(OnlineSearchException.Kind.NETWORK, code, null,
-                                            "Network error: " + e.getMessage(), e));
+      result.fail(toException(e, code));
       return;
     }
 

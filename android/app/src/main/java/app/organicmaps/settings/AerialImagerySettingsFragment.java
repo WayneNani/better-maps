@@ -72,6 +72,9 @@ public class AerialImagerySettingsFragment extends BaseXmlSettingsFragment
         Toast.makeText(requireContext(), R.string.routing_server_url_insecure, Toast.LENGTH_LONG).show();
         return false;
       }
+      // The token belongs to the server it was entered for; another server must not get it.
+      if (settings().onUrlChanged(url))
+        Toast.makeText(requireContext(), R.string.db_overlay_token_dropped, Toast.LENGTH_LONG).show();
       applyLater();
       return true;
     });

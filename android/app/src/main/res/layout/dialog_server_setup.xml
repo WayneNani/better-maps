@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: long text with three stacked buttons that always stay visible, also with a large font. The buttons of
+     AlertDialog get cut off in this case. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+  <ScrollView
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:fadeScrollbars="false"
+      android:paddingTop="@dimen/margin_base">
+    <TextView
+        android:id="@+id/server_setup_message"
+        style="@style/MaterialAlertDialog.Material3.Body.Text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/margin_base_plus"
+        android:paddingEnd="@dimen/margin_base_plus" />
+  </ScrollView>
+  <View
+      android:layout_width="match_parent"
+      android:layout_height="1dp"
+      android:background="?dividerHorizontal" />
+  <Button
+      android:id="@+id/server_setup_accept_on"
+      style="@style/MwmTheme.M3.AlertDialog.Button"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical|end"
+      android:minHeight="48dp"
+      android:paddingStart="@dimen/margin_base_plus"
+      android:paddingEnd="@dimen/margin_base_plus"
+      android:text="@string/own_server_dialog_accept_on" />
+  <Button
+      android:id="@+id/server_setup_accept"
+      style="@style/MwmTheme.M3.AlertDialog.Button"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:gravity="center_vertical|end"
+      android:minHeight="48dp"
+      android:paddingStart="@dimen/margin_base_plus"
+      android:paddingEnd="@dimen/margin_base_plus"
+      android:text="@string/own_server_dialog_accept" />
+  <Button
+      android:id="@+id/server_setup_cancel"
+      style="@style/MwmTheme.M3.AlertDialog.Button"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginBottom="@dimen/margin_half"
+      android:gravity="center_vertical|end"
+      android:minHeight="48dp"
+      android:paddingStart="@dimen/margin_base_plus"
+      android:paddingEnd="@dimen/margin_base_plus"
+      android:text="@string/cancel" />
+</LinearLayout>

@@ -155,10 +155,10 @@ public class IndoorMapsSettingsTest
   {
     final IndoorMapsSettings settings = new IndoorMapsSettings(new Store());
     settings.setEnabled(true);
-    settings.setToken(TOKEN);
     for (String url : new String[] {"http://indoor.example.org", "ftp://x", "https://user@x", "https://x?a=b", "x", ""})
     {
       settings.setUrl(url);
+      settings.setToken(TOKEN);
       assertFalse(url, settings.isConfigured());
       final Sink sink = new Sink();
       assertFalse(url, settings.apply(sink));
@@ -170,6 +170,7 @@ public class IndoorMapsSettingsTest
     for (String url : new String[] {"http://10.0.2.2:18300", "http://192.168.1.5:18300", "http://localhost:18300"})
     {
       settings.setUrl(url);
+      settings.setToken(TOKEN);
       assertTrue(url, settings.isActive());
     }
   }
@@ -186,5 +187,47 @@ public class IndoorMapsSettingsTest
     settings.setToken(TOKEN);
     settings.setToken(null);
     assertFalse(settings.hasToken());
+  }
+
+  @Test
+  public void tokenIsDroppedWhenTheHostChanges()
+  {
+    final Store store = new Store();
+    final IndoorMapsSettings settings = new IndoorMapsSettings(store);
+    settings.setEnabled(true);
+    settings.setUrl("https://indoor.example.org");
+    settings.setToken(TOKEN);
+    // Another path on the same server keeps the token.
+    settings.setUrl("https://indoor.example.org:443/other/");
+    assertTrue(settings.isActive());
+    settings.setUrl("https://evil.example.com");
+    assertFalse(settings.hasToken());
+    assertFalse(settings.isActive());
+    assertFalse(store.contains(IndoorMapsSettings.KEY_TOKEN));
+  }
+
+  @Test
+  public void tokenOfAnEarlierVersionStaysWithItsServer()
+  {
+    // Earlier versions stored no server with the token.
+    final Store store = new Store();
+    store.putString(IndoorMapsSettings.KEY_URL, "https://indoor.example.org/");
+    store.putString(IndoorMapsSettings.KEY_TOKEN, TOKEN);
+    final IndoorMapsSettings settings = new IndoorMapsSettings(store);
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://indoor.example.org/bm");
+    assertEquals(TOKEN, settings.getToken());
+    settings.setUrl("https://other.example.org/bm");
+    assertEquals("", settings.getToken());
+  }
+
+  @Test
+  public void impossiblePortIsNoServer()
+  {
+    final IndoorMapsSettings settings = new IndoorMapsSettings(new Store());
+    settings.setEnabled(true);
+    settings.setUrl("https://indoor.example.org:99999");
+    settings.setToken(TOKEN);
+    assertFalse(settings.isActive());
   }
 }

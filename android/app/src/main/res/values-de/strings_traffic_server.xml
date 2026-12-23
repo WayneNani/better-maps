@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- better-maps: Zugangs-Token für den TraFF-Server (services/traff-server), Einstellungen → Verkehr. -->
 <resources>
+  <string name="traffic_info">TraFF ist ein offenes Format, in dem Server und Apps Verkehrsmeldungen austauschen (Staus, Baustellen, Sperrungen). Die voreingestellte Adresse https://api.dev.traffxml.org gehört dem TraFF-Projekt, einem Dritten, nicht Better Maps. Solange die Verkehrslage eingeschaltet ist, bekommt der eingetragene Server die ungefähren Gebiete deiner Kartenregionen und deine IP-Adresse.</string>
   <string name="traffic_http_token">Zugangs-Token</string>
   <string name="traffic_http_token_hint">Das Token dieses Geräts aus scripts/new-token.sh deines TraFF-Servers. Es wird nur an die Server-Adresse oben geschickt, nur über https:// (http:// nur im lokalen Netz) und nie an den eingebauten öffentlichen Dienst. Leer lassen, um das gespeicherte Token zu löschen.</string>
   <string name="traffic_http_token_needs_url">Bitte zuerst die Adresse deines eigenen Verkehrsservers eintragen (https://…)</string>

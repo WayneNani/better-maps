@@ -157,6 +157,34 @@ public class TransitSettingsTest
   }
 
   @Test
+  public void anyStoredServerGivesAConfig()
+  {
+    for (String url : new String[] {"https://motis.example.org:99999", "https://a..b:0", "https://[::1", "https://%zz"})
+    {
+      assertFalse(url, TransitSettings.isValidServerUrl(url));
+      assertEquals(url, TransitServiceConfig.TRANSITOUS_URL, storedServer(url));
+    }
+    // An upper case scheme passed the check, but the configuration did not take it.
+    assertEquals("https://Example.org/motis", storedServer("HTTPS://Example.org/motis/"));
+    for (String url : new String[] {"HTTPS://Example.org/motis/", "https://motis.example.org:99999"})
+      TransitServiceConfig.builder("test/1.0").setBaseUrl(storedServer(url)).build();
+  }
+
+  @Test
+  public void plainHttpOnlyForLocalAddresses()
+  {
+    assertFalse(TransitSettings.isValidServerUrl("http://motis.example.org"));
+    assertTrue(TransitSettings.isValidServerUrl("http://192.168.1.5:8080"));
+    // A value stored by an earlier version keeps its server, but goes over https.
+    assertEquals("https://motis.example.org:8443", storedServer("http://motis.example.org:8443/"));
+  }
+
+  private static String storedServer(String url)
+  {
+    return new TransitSettings(new MapStore().with(TransitSettings.KEY_SERVER_URL, url)).getServerUrl();
+  }
+
+  @Test
   public void defaultViewIsListUnlessGridIsChosen()
   {
     assertEquals(ConnectionsState.ViewMode.LIST, new TransitSettings(new MapStore()).getDefaultViewMode());

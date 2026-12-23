@@ -845,21 +845,21 @@
     <!-- Enable live traffic data via HTTP (title) -->
     <string name="traffic_http_enabled">Enable live traffic data</string>
     <!-- Enable live traffic data via HTTP (description) -->
-    <string name="traffic_http_enabled_description">When enabled, the app will periodically retrieve traffic information from the configured URL.</string>
+    <string name="traffic_http_enabled_description">When enabled, the app will periodically ask the server below for congestion, roadworks and closures in the regions of your maps.</string>
     <!-- URL for live traffic data -->
     <string name="traffic_http_url">Traffic service URL</string>
     <!-- Status message indicating that user did not set a traffic URL yet. -->
     <string name="traffic_http_url_not_set">Not set</string>
     <!-- TraFF 0.8 apps from which to receive data (title) -->
-    <string name="traffic_apps">Use data from TraFF applications</string>
+    <string name="traffic_apps">Use reports from other apps (TraFF)</string>
     <!-- Status message indicating that no TraFF 0.8 apps are installed -->
     <string name="traffic_apps_not_available">No apps installed</string>
     <!-- Status message indicating that no TraFF 0.8 apps are currently selected -->
     <string name="traffic_apps_none_selected">No apps selected</string>
     <!-- Enable traffic data from TraFF 0.7 apps (title) -->
-    <string name="traffic_legacy_enabled">Use data from legacy TraFF applications</string>
+    <string name="traffic_legacy_enabled">Also use older TraFF apps</string>
     <!-- Enable traffic data from TraFF 0.7 apps (description) -->
-    <string name="traffic_legacy_enabled_description">When enabled, the app will receive and process traffic data from legacy TraFF applications.</string>
+    <string name="traffic_legacy_enabled_description">Also accepts traffic reports from apps that still send the older TraFF format 0.7.</string>
     <!-- Anonymous congestion reports (better-maps): settings category -->
     <string name="crowd_traffic_category">Congestion detection</string>
     <!-- Anonymous congestion reports: opt-in switch (title) -->
@@ -875,7 +875,7 @@
     <!-- Anonymous congestion reports: no relay configured -->
     <string name="crowd_traffic_relay_url_not_set">Not set – no reports are sent</string>
     <!-- Anonymous congestion reports: invalid relay URL entered -->
-    <string name="crowd_traffic_relay_url_invalid">Please enter an http or https URL, or leave the field empty.</string>
+    <string name="crowd_traffic_relay_url_invalid">Please enter an https address (http only in the local network), or leave the field empty.</string>
     <!-- Local language -->
     <string name="pref_maplanguage_local">Local Language</string>
     <!-- OpenStreetMap text on splash screen -->

@@ -2,6 +2,14 @@
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
   xmlns:app="http://schemas.android.com/apk/res-auto">
 
+  <!-- better-maps: what TraFF is, who runs the preset service, what is sent. -->
+  <Preference
+    android:key="traffic_info"
+    android:persistent="false"
+    android:selectable="false"
+    android:summary="@string/traffic_info"
+    app:singleLineTitle="false"
+    android:order="0"/>
   <SwitchPreferenceCompat
     android:key="@string/pref_traffic_http_enabled"
     android:title="@string/traffic_http_enabled"

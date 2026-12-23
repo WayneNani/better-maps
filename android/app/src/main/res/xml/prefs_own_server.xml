@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: all own servers at one place, see app.organicmaps.settings.server.OwnServerSettingsFragment. -->
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto">
+
+  <Preference
+    android:key="own_server_info"
+    android:persistent="false"
+    android:selectable="false"
+    android:summary="@string/own_server_info"
+    app:iconSpaceReserved="false" />
+
+  <PreferenceCategory
+    android:key="own_server_category_setup"
+    android:title="@string/own_server_category_setup"
+    app:iconSpaceReserved="false">
+    <Preference
+      android:key="own_server_paste"
+      android:persistent="false"
+      android:title="@string/own_server_paste"
+      android:summary="@string/own_server_paste_summary"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_address"
+      android:persistent="false"
+      android:title="@string/own_server_address"
+      android:summary="@string/own_server_address_summary"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+  </PreferenceCategory>
+
+  <!-- Keys: "own_server_service_" and OwnServerService.key; the summaries show the state. -->
+  <PreferenceCategory
+    android:key="own_server_category_services"
+    android:title="@string/own_server_category_services"
+    app:iconSpaceReserved="false">
+    <Preference
+      android:key="own_server_service_traffic"
+      android:persistent="false"
+      android:title="@string/own_server_traffic"
+      android:fragment="app.organicmaps.settings.TrafficSettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_service_route"
+      android:persistent="false"
+      android:title="@string/own_server_route"
+      android:fragment="app.organicmaps.settings.RoutingServerSettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_service_imagery"
+      android:persistent="false"
+      android:title="@string/own_server_imagery"
+      android:fragment="app.organicmaps.settings.AerialImagerySettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_service_indoor"
+      android:persistent="false"
+      android:title="@string/own_server_indoor"
+      android:fragment="app.organicmaps.settings.IndoorMapsSettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_service_db"
+      android:persistent="false"
+      android:title="@string/own_server_db"
+      android:fragment="app.organicmaps.settings.DbOverlaySettingsFragment"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+    <Preference
+      android:key="own_server_check"
+      android:persistent="false"
+      android:title="@string/own_server_check"
+      android:summary="@string/own_server_check_summary"
+      app:iconSpaceReserved="false"
+      app:singleLineTitle="false" />
+  </PreferenceCategory>
+</androidx.preference.PreferenceScreen>

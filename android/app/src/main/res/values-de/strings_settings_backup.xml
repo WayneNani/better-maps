@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: Export and import of saved connections, vehicle and options. -->
+<resources>
+  <string name="settings_backup_category">Verbindungen, Fahrzeug und Optionen</string>
+  <string name="settings_backup_export">In eine Datei exportieren</string>
+  <string name="settings_backup_export_summary">Gespeicherte Verbindungen (mit Orten und Zeiten, lesbar), Fahrzeug und ÖPNV-Optionen. Ohne Server-Adressen, Token und Favoriten.</string>
+  <string name="settings_backup_import">Aus einer Datei importieren</string>
+  <string name="settings_backup_import_summary">Ergänzt die Verbindungen, ersetzt Fahrzeug und Optionen</string>
+  <string name="settings_backup_exported">Exportiert</string>
+  <string name="settings_backup_failed">Die Datei konnte nicht gelesen oder geschrieben werden</string>
+  <string name="settings_backup_not_a_backup">Das ist kein Export von Better Maps</string>
+  <string name="settings_backup_too_new">Diese Datei stammt aus einer neueren Version von Better Maps</string>
+  <string name="settings_backup_import_title">Diese Daten importieren?</string>
+  <string name="settings_backup_import_connections">Gespeicherte Verbindungen: %d</string>
+  <string name="settings_backup_import_vehicle">Fahrzeug: %s (ersetzt deines)</string>
+  <string name="settings_backup_import_transit">ÖPNV-Optionen</string>
+  <string name="settings_backup_import_empty">Die Datei enthält nichts zum Importieren</string>
+  <string name="settings_backup_import_button">Importieren</string>
+  <string name="settings_backup_imported">Importiert</string>
+</resources>

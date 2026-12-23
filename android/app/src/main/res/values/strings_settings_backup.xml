@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- better-maps: Export and import of saved connections, vehicle and options. -->
+<resources>
+  <string name="settings_backup_category">Connections, vehicle and options</string>
+  <string name="settings_backup_export">Export to a file</string>
+  <string name="settings_backup_export_summary">Saved connections (with places and times, readable), vehicle and public transport options. Without server addresses, tokens and favorites.</string>
+  <string name="settings_backup_import">Import from a file</string>
+  <string name="settings_backup_import_summary">Adds the connections, replaces vehicle and options</string>
+  <string name="settings_backup_exported">Exported</string>
+  <string name="settings_backup_failed">The file could not be read or written</string>
+  <string name="settings_backup_not_a_backup">This is not an export of Better Maps</string>
+  <string name="settings_backup_too_new">This file is from a newer version of Better Maps</string>
+  <string name="settings_backup_import_title">Import this data?</string>
+  <string name="settings_backup_import_connections">Saved connections: %d</string>
+  <string name="settings_backup_import_vehicle">Vehicle: %s (replaces yours)</string>
+  <string name="settings_backup_import_transit">Public transport options</string>
+  <string name="settings_backup_import_empty">The file contains nothing to import</string>
+  <string name="settings_backup_import_button">Import</string>
+  <string name="settings_backup_imported">Imported</string>
+</resources>

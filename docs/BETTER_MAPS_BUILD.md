@@ -35,6 +35,9 @@ von `configure.sh` erzeugten Dateien. Nach Änderungen an Kategorien im Haupt-Ch
 | Befehl | Zweck |
 |---|---|
 | `bm.sh android-build` | Debug-APK (F-Droid, nur x86_64) |
+| `bm.sh android-release-phone` | Release-APK für das Handy (arm64), braucht einen [eigenen Schlüssel](better-maps/SIGNIERSCHLUESSEL.md) |
+| `bm.sh android-release-emulator` | derselbe Release-Build für den Emulator (x86_64) |
+| `bm.sh android-release` | Release-APK für beide |
 | `bm.sh android-unit` | JVM-Tests von App und SDK |
 | `bm.sh android-connected` | Instrumentierte Tests im Emulator (App bleibt installiert) |
 | `bm.sh android-run` | APK installieren (`-r -d -g`) und starten |

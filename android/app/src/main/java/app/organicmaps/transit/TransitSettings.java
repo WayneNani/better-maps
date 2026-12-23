@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import app.organicmaps.sdk.transit.TransitMode;
 import app.organicmaps.sdk.transit.TransitRoutingOptions;
 import app.organicmaps.sdk.transit.TransitServiceConfig;
+import app.organicmaps.sdk.util.ServerUrls;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -120,12 +121,15 @@ public final class TransitSettings
     mStore = store;
   }
 
-  /** MOTIS server; the default is Transitous. Invalid values fall back to the default. */
+  /**
+   * MOTIS server; the default is Transitous. Invalid values fall back to the default; a public server stored with
+   * http:// by an earlier version is used over https.
+   */
   @NonNull
   public String getServerUrl()
   {
-    final String url = mStore.getString(KEY_SERVER_URL, null);
-    return isValidServerUrl(url) ? normalizeServerUrl(url) : TransitServiceConfig.TRANSITOUS_URL;
+    final String url = ServerUrls.migrateStored(mStore.getString(KEY_SERVER_URL, null));
+    return url != null ? normalizeServerUrl(url) : TransitServiceConfig.TRANSITOUS_URL;
   }
 
   public boolean isDefaultServer()
@@ -133,21 +137,20 @@ public final class TransitSettings
     return getServerUrl().equals(TransitServiceConfig.TRANSITOUS_URL);
   }
 
+  /** https, plain http only for local addresses. */
   public static boolean isValidServerUrl(@Nullable String url)
   {
-    if (url == null)
-      return false;
-    final String trimmed = url.trim().toLowerCase(Locale.ROOT);
-    if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://"))
-      return false;
-    final String host = trimmed.substring(trimmed.indexOf("://") + 3);
-    return !host.isEmpty() && !host.startsWith("/") && !host.contains(" ");
+    return ServerUrls.isValid(url);
   }
 
   @NonNull
   static String normalizeServerUrl(@NonNull String url)
   {
     String result = url.trim();
+    // The configuration of the client takes the scheme in lower case only.
+    final int scheme = result.indexOf("://");
+    if (scheme > 0)
+      result = result.substring(0, scheme).toLowerCase(Locale.ROOT) + result.substring(scheme);
     while (result.endsWith("/"))
       result = result.substring(0, result.length() - 1);
     return result;

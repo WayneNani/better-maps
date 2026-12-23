@@ -577,4 +577,18 @@ public class OnlineTransitServiceTest
       throw new AssertionError("Expected TransitServiceException", error);
     return (TransitServiceException) error;
   }
+
+  /** A server that never stops sending must not fill the memory. Chunked: the size is not announced. */
+  @Test
+  public void hugeResponseIsRejected() throws Exception
+  {
+    final byte[] blanks = new byte[1 << 20];
+    java.util.Arrays.fill(blanks, (byte) ' ');
+    final okio.Buffer body = new okio.Buffer().writeUtf8(Fixtures.read("plan_hbf_alex.json"));
+    for (int i = 0; i < 33; ++i)
+      body.write(blanks);
+    mServer.enqueue(new MockResponse().setHeader("Content-Type", "application/json").setChunkedBody(body, 1 << 16));
+    assertEquals(TransitServiceException.Kind.INVALID_RESPONSE,
+                 awaitFailure(mService.plan(HBF, ALEX, null, false, null, TransitRoutingOptions.defaults())).getKind());
+  }
 }

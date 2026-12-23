@@ -1,6 +1,7 @@
 package app.organicmaps.sdk.crowdtraffic;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
@@ -29,6 +30,17 @@ public class RelayEndpointsTest
     assertEquals("https://ohttp.example.net:8443/v1/ohttp-keys", e.keysUrl);
   }
 
+  /** Whoever can change the key configuration on the way could read the reports: no plain http over the internet. */
+  @Test
+  public void plainHttpOnlyForLocalAddresses()
+  {
+    assertNull(RelayEndpoints.parse("http://relay.example/"));
+    assertNull(RelayEndpoints.parse("http://8.8.8.8:8090"));
+    assertNotNull(RelayEndpoints.parse("http://192.168.1.5:8090"));
+    assertNotNull(RelayEndpoints.parse("http://localhost:8090"));
+    assertNull(RelayEndpoints.parse("https://relay.example:99999"));
+  }
+
   @Test
   public void invalid()
   {
@@ -38,9 +50,9 @@ public class RelayEndpointsTest
     assertNull(RelayEndpoints.parse("10.0.2.2:8090"));
     assertNull(RelayEndpoints.parse("ftp://relay.example/"));
     assertNull(RelayEndpoints.parse("http:///relay"));
-    assertNull(RelayEndpoints.parse("http://relay.example/relay?id=1"));
-    assertNull(RelayEndpoints.parse("http://user:pw@relay.example/"));
-    assertNull(RelayEndpoints.parse("http://relay.example/#x"));
+    assertNull(RelayEndpoints.parse("https://relay.example/relay?id=1"));
+    assertNull(RelayEndpoints.parse("https://user:pw@relay.example/"));
+    assertNull(RelayEndpoints.parse("https://relay.example/#x"));
     assertNull(RelayEndpoints.parse("http://exa mple/"));
   }
 }

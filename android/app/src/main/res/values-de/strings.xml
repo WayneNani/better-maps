@@ -976,6 +976,8 @@
     <string name="prefs_group_interface_summary">Nachtmodus, Menüfelder, Sprache</string>
     <string name="prefs_group_data_management">Speicherverwaltung</string>
     <string name="prefs_group_data_management_summary">Kartenspeicher, Favoriten sichern</string>
+    <string name="prefs_group_traffic">Verkehrslage</string>
+    <string name="prefs_group_traffic_summary">Staus, Baustellen und Sperrungen live</string>
     <string name="prefs_group_route_summary">Einheiten, Sprachführung, Routenoptionen</string>
     <string name="prefs_group_advanced_summary">Protokollierung aktivieren</string>
     <string name="planning_route_preview">Vorschau</string>
@@ -1010,6 +1012,16 @@
     <string name="stars_3">3-Sterne</string>
     <string name="stars_4">4-Sterne</string>
     <string name="stars_5">5-Sterne</string>
+    <!-- Live traffic (TraFF) -->
+    <string name="traffic_http_enabled">Verkehrslage aus dem Internet laden</string>
+    <string name="traffic_http_enabled_description">Die App fragt den eingetragenen Server regelmäßig nach Staus, Baustellen und Sperrungen in deinen Kartenregionen.</string>
+    <string name="traffic_http_url">Adresse des Verkehrsdienstes</string>
+    <string name="traffic_http_url_not_set">Nicht gesetzt</string>
+    <string name="traffic_apps">Meldungen aus anderen Apps (TraFF)</string>
+    <string name="traffic_apps_not_available">Keine passende App installiert</string>
+    <string name="traffic_apps_none_selected">Keine App ausgewählt</string>
+    <string name="traffic_legacy_enabled">Auch ältere TraFF-Apps nutzen</string>
+    <string name="traffic_legacy_enabled_description">Nimmt auch Verkehrsmeldungen von Apps an, die noch das ältere TraFF-Format 0.7 senden.</string>
     <!-- Anonymous congestion reports (better-maps) -->
     <string name="crowd_traffic_category">Stauerkennung</string>
     <string name="crowd_traffic_enabled">Anonym zur Stauerkennung beitragen</string>
@@ -1018,5 +1030,5 @@
     <string name="crowd_traffic_privacy_summary">Datenschutz-Dokumentation (öffnet im Browser)</string>
     <string name="crowd_traffic_relay_url">Relay-URL (Experten)</string>
     <string name="crowd_traffic_relay_url_not_set">Nicht gesetzt – es werden keine Meldungen gesendet</string>
-    <string name="crowd_traffic_relay_url_invalid">Bitte eine http- oder https-URL eingeben oder das Feld leer lassen.</string>
+    <string name="crowd_traffic_relay_url_invalid">Bitte eine https-Adresse eingeben (http nur im lokalen Netz) oder das Feld leer lassen.</string>
 </resources>
