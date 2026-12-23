@@ -94,6 +94,9 @@ TrafficManager::~TrafficManager()
     ASSERT(!m_isRunning, ());
   }
 #endif
+  // Sources may still be waiting for responses, which they pass on to this instance: destroy them first.
+  std::lock_guard<std::mutex> lock(m_trafficSourceMutex);
+  m_trafficSources.clear();
 }
 
 void TrafficManager::Teardown()

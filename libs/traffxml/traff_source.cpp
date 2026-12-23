@@ -7,8 +7,11 @@
 
 #include "platform/platform.hpp"
 
+#include <algorithm>
+#include <exception>
 #include <functional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace traffxml {
@@ -133,6 +136,11 @@ TraffResponse HttpPost(std::string const & url, std::string const & token, std::
   return result;
 }
 
+std::string MakeUnsubscribeRequest(std::string const & subscriptionId)
+{
+  return "<request operation=\"UNSUBSCRIBE\" subscription_id=\"" + subscriptionId + "\"/>";
+}
+
 void HttpTraffSource::Create(TraffSourceManager & manager, std::string const & url, std::string const & token)
 {
   std::unique_ptr<HttpTraffSource> source =
@@ -144,11 +152,70 @@ HttpTraffSource::HttpTraffSource(TraffSourceManager & manager, std::string const
   : TraffSource(manager)
   , m_url(url)
   , m_token(token)
-{}
-
-TraffResponse HttpTraffSource::Post(std::string const & data)
 {
-  return HttpPost(m_url, m_token, data);
+  m_link->m_source = this;
+}
+
+HttpTraffSource::~HttpTraffSource()
+{
+  Unlink();
+}
+
+HttpTraffSource::PostFn HttpTraffSource::GetPostFn() const
+{
+  return [url = m_url, token = m_token](std::string const & data) { return HttpPost(url, token, data); };
+}
+
+void HttpTraffSource::SendRequest(std::string && data, ResponseHandler handler)
+{
+  LOG(LDEBUG, ("Sending request:\n", data));
+
+  m_lastRequestTime = std::chrono::steady_clock::now();
+  // Do not send another request while waiting for the response, which will set the time again.
+  m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
+
+  // The source may be destroyed before the request completes: do not capture `this`.
+  RunAsync([link = m_link, post = GetPostFn(), data = std::move(data), handler]()
+  {
+    // Nobody catches exceptions on this thread, they would terminate the app.
+    TraffResponse response;
+    try
+    {
+      response = post(data);
+    }
+    catch (std::exception const & e)
+    {
+      LOG(LWARNING, ("Request failed:", e.what()));
+      response = {};
+      response.m_status = ResponseStatus::InternalError;
+    }
+
+    try
+    {
+      {
+        std::lock_guard<std::mutex> lock(link->m_mutex);
+        if (link->m_source)
+        {
+          (link->m_source->*handler)(response);
+          return;
+        }
+      }
+
+      LOG(LDEBUG, ("Source was closed, ignoring response"));
+      if (handler == &HttpTraffSource::OnSubscribeResponse && !response.m_subscriptionId.empty())
+        post(MakeUnsubscribeRequest(response.m_subscriptionId));
+    }
+    catch (std::exception const & e)
+    {
+      LOG(LWARNING, ("Cannot process response:", e.what()));
+    }
+  });
+}
+
+void HttpTraffSource::Unlink()
+{
+  std::lock_guard<std::mutex> lock(m_link->m_mutex);
+  m_link->m_source = nullptr;
 }
 
 void HttpTraffSource::RunAsync(std::function<void()> && task)
@@ -168,26 +235,30 @@ std::chrono::steady_clock::duration HttpTraffSource::GetPollInterval() const
   return interval;
 }
 
+std::chrono::steady_clock::duration HttpTraffSource::GetRetryInterval() const
+{
+  std::chrono::steady_clock::duration interval = std::chrono::seconds(30);
+  for (int i = 1; i < m_retriesCount && interval < m_updateInterval; ++i)
+    interval *= 2;
+  return std::min<std::chrono::steady_clock::duration>(interval, m_updateInterval);
+}
+
 void HttpTraffSource::Close()
 {
+  // From now on, a new subscription is cancelled by the task which receives the response.
+  Unlink();
+
   std::string data;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
 
     if (m_subscriptionId.empty())
       return;
-    data = "<request operation=\"UNSUBSCRIBE\" subscription_id=\"" + m_subscriptionId + "\"/>";
+    data = MakeUnsubscribeRequest(m_subscriptionId);
     m_subscriptionId.clear();
   }
 
-  LOG(LDEBUG, ("Sending request:\n", data));
-
-  // The source may be destroyed before the request completes, do not access any members.
-  threads::SimpleThread thread([url = m_url, token = m_token, data]() {
-    TraffResponse response = HttpPost(url, token, data);
-    return;
-  });
-  thread.detach();
+  SendRequest(std::move(data), &HttpTraffSource::OnUnsubscribeResponse);
 }
 
 void HttpTraffSource::Subscribe(std::set<MwmSet::MwmId> & mwms)
@@ -196,15 +267,10 @@ void HttpTraffSource::Subscribe(std::set<MwmSet::MwmId> & mwms)
       + GetMwmFilters(mwms)
       + "</filter_list>\n"
       + "</request>";
-  LOG(LDEBUG, ("Sending request:\n", data));
 
   m_isSubscribePending = true;
-  m_lastRequestTime = std::chrono::steady_clock::now();
-  RunAsync([this, data]() {
-    // TODO sometimes the request gets sent (and processed) twice
-    TraffResponse response = Post(data);
-    OnSubscribeResponse(response);
-  });
+  m_isSubscriptionOutdated = false;
+  SendRequest(std::move(data), &HttpTraffSource::OnSubscribeResponse);
 }
 
 void HttpTraffSource::SubscribeToActiveMwms()
@@ -231,7 +297,11 @@ void HttpTraffSource::OnSubscriptionUnknown()
     LOG(LWARNING, ("Subscription", m_subscriptionId, "unknown to service, subscribing again"));
     m_subscriptionId.clear();
   }
-  SubscribeToActiveMwms();
+  if (++m_unknownSubscriptionCount == 1)
+    SubscribeToActiveMwms();
+  else
+    // The new subscription did not work either. Do not keep the service busy, retry with a later poll.
+    OnResponseFailed(ResponseStatus::SubscriptionUnknown);
 }
 
 void HttpTraffSource::OnResponseOk()
@@ -249,20 +319,25 @@ void HttpTraffSource::OnResponseFailed(ResponseStatus status)
   {
   case ResponseStatus::NotCovered:
     m_lastAvailability = Availability::NotCovered;
+    // no point in trying again soon (unless the set of active MWMs changes)
+    m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
     break;
   case ResponseStatus::SubscriptionRejected:
     m_lastAvailability = Availability::SubscriptionRejected;
+    m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
     break;
   default:
     m_lastAvailability = Availability::Error;
     ++m_retriesCount;
+    m_nextRequestTime = std::chrono::steady_clock::now() + GetRetryInterval();
   }
 }
 
 void HttpTraffSource::OnFeedReceived(TraffFeed & feed)
 {
   OnResponseOk();
-  m_manager.ReceiveFeed(feed);
+  m_unknownSubscriptionCount = 0;
+  m_manager.ReceiveFeed(std::move(feed));
 }
 
 void HttpTraffSource::OnSubscribeResponse(TraffResponse & response)
@@ -278,8 +353,6 @@ void HttpTraffSource::OnSubscribeResponse(TraffResponse & response)
         m_isSubscribePending = false;
       }
       OnResponseFailed(ResponseStatus::Invalid);
-      // retry with the next poll
-      m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
     }
     else
     {
@@ -306,8 +379,6 @@ void HttpTraffSource::OnSubscribeResponse(TraffResponse & response)
       m_isSubscribePending = false;
     }
     OnResponseFailed(response.m_status);
-    // retry with the next poll (or earlier, if the set of active MWMs changes)
-    m_nextRequestTime = std::chrono::steady_clock::now() + m_updateInterval;
   }
 }
 
@@ -318,13 +389,9 @@ void HttpTraffSource::ChangeSubscription(std::set<MwmSet::MwmId> & mwms)
       + GetMwmFilters(mwms)
       + "</filter_list>\n"
       + "</request>";
-  LOG(LDEBUG, ("Sending request:\n", data));
 
-  m_lastRequestTime = std::chrono::steady_clock::now();
-  RunAsync([this, data]() {
-    TraffResponse response = Post(data);
-    OnChangeSubscriptionResponse(response);
-  });
+  m_isSubscriptionOutdated = false;
+  SendRequest(std::move(data), &HttpTraffSource::OnChangeSubscriptionResponse);
 }
 
 void HttpTraffSource::OnChangeSubscriptionResponse(TraffResponse & response)
@@ -334,6 +401,7 @@ void HttpTraffSource::OnChangeSubscriptionResponse(TraffResponse & response)
   {
     if (response.m_timeout > 0)
       m_timeout = response.m_timeout;
+    m_unknownSubscriptionCount = 0;
     if (response.m_feed && !response.m_feed.value().empty())
       OnFeedReceived(response.m_feed.value());
     else
@@ -347,6 +415,10 @@ void HttpTraffSource::OnChangeSubscriptionResponse(TraffResponse & response)
   else
   {
     LOG(LWARNING, ("Change Subscription request failed:", response.m_status));
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_isSubscriptionOutdated = true;
+    }
     OnResponseFailed(response.m_status);
   }
 }
@@ -359,15 +431,12 @@ void HttpTraffSource::Unsubscribe()
 
     if (m_subscriptionId.empty())
       return;
-    data = "<request operation=\"UNSUBSCRIBE\" subscription_id=\"" + m_subscriptionId + "\"/>";
+    data = MakeUnsubscribeRequest(m_subscriptionId);
+    // Not when the response arrives: there may be a new subscription by then.
+    m_subscriptionId.clear();
   }
 
-  LOG(LDEBUG, ("Sending request:\n", data));
-
-  RunAsync([this, data]() {
-    TraffResponse response = Post(data);
-    OnUnsubscribeResponse(response);
-  });
+  SendRequest(std::move(data), &HttpTraffSource::OnUnsubscribeResponse);
 }
 
 void HttpTraffSource::OnUnsubscribeResponse(TraffResponse & response)
@@ -375,11 +444,7 @@ void HttpTraffSource::OnUnsubscribeResponse(TraffResponse & response)
   if (response.m_status != ResponseStatus::Ok
       && response.m_status != ResponseStatus::SubscriptionUnknown)
   {
-    LOG(LWARNING, ("Unsubscribe returned", response.m_status, " – removing subscription"));
-  }
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_subscriptionId.clear();
+    LOG(LWARNING, ("Unsubscribe returned", response.m_status));
   }
 }
 
@@ -391,8 +456,17 @@ bool HttpTraffSource::IsPollNeeded()
 void HttpTraffSource::Poll()
 {
   std::string data;
+  std::set<MwmSet::MwmId> mwms;
+  // retrieve MWMs before locking, as this locks the manager
+  m_manager.GetActiveMwms(mwms);
   {
     std::lock_guard<std::mutex> lock(m_mutex);
+
+    if (!m_subscriptionId.empty() && m_isSubscriptionOutdated && !mwms.empty())
+    {
+      ChangeSubscription(mwms);
+      return;
+    }
 
     if (!m_subscriptionId.empty())
       data = "<request operation=\"POLL\" subscription_id=\"" + m_subscriptionId + "\"/>";
@@ -405,14 +479,7 @@ void HttpTraffSource::Poll()
     return;
   }
 
-  LOG(LDEBUG, ("Sending request:\n", data));
-
-  m_lastRequestTime = std::chrono::steady_clock::now();
-  RunAsync([this, data]() {
-    // TODO sometimes the request gets sent (and processed) twice
-    TraffResponse response = Post(data);
-    OnPollResponse(response);
-  });
+  SendRequest(std::move(data), &HttpTraffSource::OnPollResponse);
 }
 
 void HttpTraffSource::OnPollResponse(TraffResponse & response)
@@ -423,8 +490,11 @@ void HttpTraffSource::OnPollResponse(TraffResponse & response)
     if (response.m_feed && !response.m_feed.value().empty())
       OnFeedReceived(response.m_feed.value());
     else
+    {
       // an empty feed is a successful response, too: wait for the poll interval to elapse
       OnResponseOk();
+      m_unknownSubscriptionCount = 0;
+    }
   }
   else if (response.m_status == ResponseStatus::SubscriptionUnknown)
     OnSubscriptionUnknown();

@@ -54,6 +54,19 @@ private:
 };
 
 /**
+ * @brief The service `ScriptedHttpTraffSource` talks to. It outlives the source, as a real one does.
+ */
+struct ScriptedService
+{
+  traffxml::TraffResponse Post(std::string const & data);
+  size_t RunPendingTasks();
+
+  std::deque<std::optional<std::string>> m_responses;
+  std::deque<std::function<void()>> m_tasks;
+  std::vector<std::string> m_requests;
+};
+
+/**
  * @brief A `HttpTraffSource` which talks to a scripted fake service instead of the network.
  *
  * Requests are recorded and answered with the responses queued by the test, in order. Asynchronous
@@ -74,13 +87,13 @@ public:
    * @brief Runs pending asynchronous tasks (including tasks queued by these tasks).
    * @return The number of tasks run.
    */
-  size_t RunPendingTasks();
+  size_t RunPendingTasks() { return m_service->RunPendingTasks(); }
 
-  size_t GetPendingTaskCount() const { return m_tasks.size(); }
-  size_t GetQueuedResponseCount() const { return m_responses.size(); }
+  size_t GetPendingTaskCount() const { return m_service->m_tasks.size(); }
+  size_t GetQueuedResponseCount() const { return m_service->m_responses.size(); }
 
   /// All requests sent so far, in XML format.
-  std::vector<std::string> const & GetRequests() const { return m_requests; }
+  std::vector<std::string> const & GetRequests() const { return m_service->m_requests; }
 
   /// The `operation` attribute of the n-th request.
   std::string GetOperation(size_t index) const;
@@ -89,6 +102,7 @@ public:
   std::string GetRequestSubscriptionId(size_t index) const;
 
   std::string GetSubscriptionId();
+  std::shared_ptr<ScriptedService> GetService() const { return m_service; }
   std::chrono::steady_clock::time_point GetNextRequestTime() const { return m_nextRequestTime; }
   Availability GetAvailability() const { return m_lastAvailability; }
 
@@ -97,13 +111,11 @@ public:
 
 protected:
   // HttpTraffSource overrides:
-  traffxml::TraffResponse Post(std::string const & data) override;
+  PostFn GetPostFn() const override;
   void RunAsync(std::function<void()> && task) override;
 
 private:
-  std::deque<std::optional<std::string>> m_responses;
-  std::deque<std::function<void()>> m_tasks;
-  std::vector<std::string> m_requests;
+  std::shared_ptr<ScriptedService> const m_service = std::make_shared<ScriptedService>();
 };
 
 /**

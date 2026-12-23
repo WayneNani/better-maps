@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 
@@ -464,10 +466,13 @@ public:
    * @brief Prepares the HTTP traffic source for unloading.
    *
    * If there is still an active subscription, it unsubscribes, but without processing the result
-   * received from the service. Otherwise, teardown is a no-op.
+   * received from the service. Responses to requests which are still in flight are ignored, i.e. no
+   * messages from this source reach the manager after this method has returned.
    */
   // TODO move this to the parent class and override it here?
   void Close();
+
+  ~HttpTraffSource() override;
 
   /**
    * @brief Subscribes to a traffic service.
@@ -496,9 +501,9 @@ public:
    *
    * This implementation uses `m_nextRequestTime` to determine when the next poll is due. Whenever
    * the service responds successfully (with or without messages), `m_nextRequestTime` is set to
-   * `GetPollInterval()` in the future. After a failed subscription attempt, it is set to the same
-   * interval in the future, so that the attempt is repeated by a later poll. As long as
-   * `m_nextRequestTime` is in the future, this method returns false.
+   * `GetPollInterval()` in the future. After a failed request, it is set to `GetRetryInterval()` in the
+   * future, so that the attempt is repeated by a later poll. As long as `m_nextRequestTime` is in the
+   * future, or while waiting for a response, this method returns false.
    *
    * @return true if the source should be polled, false if not.
    */
@@ -521,6 +526,13 @@ public:
    */
   std::chrono::steady_clock::duration GetPollInterval() const;
 
+  /**
+   * @brief Returns the time to wait after a failed request.
+   *
+   * It starts at 30 seconds and doubles with every failure in a row, up to the default update interval.
+   */
+  std::chrono::steady_clock::duration GetRetryInterval() const;
+
 protected:
   /**
    * @brief Constructs a new `HttpTraffSource`.
@@ -530,28 +542,63 @@ protected:
    */
   HttpTraffSource(TraffSourceManager & manager, std::string const & url, std::string const & token = {});
 
+  /// Sends a TraFF request (in XML format) to a service and returns the response, see `GetPostFn()`.
+  using PostFn = std::function<TraffResponse(std::string const & data)>;
+
   /**
-   * @brief Sends a TraFF request to the service and returns the response.
+   * @brief Returns a function which sends a TraFF request to the service and returns the response.
    *
-   * This method blocks until a response has been received or the request has failed. It is only
-   * called from within tasks passed to `RunAsync()`. Tests may override it to simulate a service.
-   *
-   * @param data The TraFF request, in XML format.
-   * @return The response. Network or HTTP errors are reported as `ResponseStatus::InternalError`.
+   * The function blocks until a response has been received or the request has failed; network or HTTP
+   * errors are reported as `ResponseStatus::InternalError`. It is only called from within tasks passed
+   * to `RunAsync()`, possibly after this source has been destroyed. Therefore, it must not access the
+   * source. Tests may override this method to simulate a service.
    */
-  virtual TraffResponse Post(std::string const & data);
+  virtual PostFn GetPostFn() const;
 
   /**
    * @brief Runs a task asynchronously.
    *
    * The default implementation runs the task on a new, detached thread. Tests may override it to
-   * control when tasks are run.
+   * control when tasks are run. The task does not depend on the lifetime of this source.
    *
    * @param task The task to run.
    */
   virtual void RunAsync(std::function<void()> && task);
 
 private:
+  /**
+   * @brief Connects tasks waiting for a response to the source, which may be gone by then.
+   *
+   * Tasks share ownership of the link and hold `m_mutex` while they access the source. This means that
+   * `Close()` and the destructor wait until a response which is being processed is done with the source
+   * (but not for responses which have not been received yet, these are dropped).
+   *
+   * The mutex of the link is always locked before `TraffSource::m_mutex` and the mutex of the manager.
+   */
+  struct Link
+  {
+    std::mutex m_mutex;
+    HttpTraffSource * m_source = nullptr;
+  };
+
+  using ResponseHandler = void (HttpTraffSource::*)(TraffResponse & response);
+
+  /**
+   * @brief Sends a request asynchronously and passes the response to `handler`, unless this source has
+   * been closed or destroyed by then.
+   *
+   * If a subscription is established after the source has been closed, it is cancelled right away.
+   *
+   * @param data The TraFF request, in XML format.
+   * @param handler The method which processes the response.
+   */
+  void SendRequest(std::string && data, ResponseHandler handler);
+
+  /**
+   * @brief Ensures that no response reaches this source any more.
+   */
+  void Unlink();
+
   /**
    * @brief Subscribes to the currently active MWMs, unless subscribed already.
    *
@@ -638,5 +685,21 @@ private:
    * Access must be protected by `m_mutex`.
    */
   bool m_isSubscribePending = false;
+
+  /**
+   * @brief Whether the last request to change the subscription failed, i.e. the service still uses the
+   * previous set of MWMs. The next poll will repeat it.
+   *
+   * Access must be protected by `m_mutex`.
+   */
+  bool m_isSubscriptionOutdated = false;
+
+  /**
+   * @brief How many times in a row the service did not recognize the subscription, without delivering
+   * any data in between.
+   */
+  std::atomic<int> m_unknownSubscriptionCount = 0;
+
+  std::shared_ptr<Link> const m_link = std::make_shared<Link>();
 };
 }  // namespace traffxml
