@@ -44,13 +44,14 @@ Condition::Condition(std::optional<IsoTime> startTime, std::optional<IsoTime> en
 
 bool Condition::IsTrueAt(IsoTime const & time) const
 {
-  return ((time >= m_startTime) && (time <= m_endTime));
+  // An empty time leaves that side open. Do not compare with the optional itself: a missing end is less than any time.
+  return (!m_startTime || time >= *m_startTime) && (!m_endTime || time <= *m_endTime);
 }
 
 bool Condition::IsTrueDuring(IsoTime const & start, IsoTime const & end) const
 {
   ASSERT(start <= end, ("start time cannot be greater than end time"));
-  return !((end < m_startTime) || (start > m_endTime));
+  return (!m_startTime || end >= *m_startTime) && (!m_endTime || start <= *m_endTime);
 }
 
 bool Condition::operator< (const Condition & rhs) const

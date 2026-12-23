@@ -2,10 +2,16 @@
 
 #include "base/assert.hpp"
 #include "base/exception.hpp"
+#include "base/gmtime.hpp"
 #include "base/logging.hpp"
 #include "base/macros.hpp"
 #include "base/string_utils.hpp"
 
+#include <algorithm>
+#include <cstdint>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
 #include <string>
 
 #include "defines.hpp"
@@ -61,6 +67,14 @@ namespace traffic
      */
     static boost::regex iso8601Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2}(\\.[0-9]*)?)(Z|(([+-][0-9]{2})(:?([0-9]{2}))?))?");
 
+    // much longer than any valid timestamp
+    size_t constexpr kMaxLength = 256;
+    if (timeString.size() > kMaxLength)
+    {
+      LOG(LINFO, ("Not a valid ISO 8601 timestamp, length:", timeString.size()));
+      return std::nullopt;
+    }
+
     boost::smatch iso8601Matcher;
     if (boost::regex_search(timeString, iso8601Matcher, iso8601Regex))
     {
@@ -75,9 +89,15 @@ namespace traffic
       tm.tm_mday = std::stoi(iso8601Matcher[3]);
       tm.tm_hour = std::stoi(iso8601Matcher[4]) - offset_h;
       tm.tm_min = std::stoi(iso8601Matcher[5]) - offset_m;
-      tm.tm_sec = std::stof(iso8601Matcher[6]) + 0.5f;
+      // Round the fraction by hand: std::stof() depends on the locale and throws if there are very many digits.
+      std::string const fraction = iso8601Matcher[7];
+      tm.tm_sec = std::stoi(iso8601Matcher[6]) + (fraction.size() > 1 && fraction[1] >= '5' ? 1 : 0);
 
-      std::time_t tt = timegm(&tm);
+      // The clock may count nanoseconds, in which case it ends in 2262. Keep times such as year 9999 (“until further
+      // notice”) from wrapping around: 1700-01-01 to 2250-01-01.
+      int64_t constexpr kMinTime = -8520336000;
+      int64_t constexpr kMaxTime = 8835955200;
+      auto const tt = static_cast<std::time_t>(std::clamp(static_cast<int64_t>(timegm(&tm)), kMinTime, kMaxTime));
 
       std::chrono::time_point<std::chrono::system_clock> tp = std::chrono::system_clock::from_time_t(tt);
 
@@ -120,7 +140,7 @@ namespace traffic
   {
     auto const tp_seconds = time_point_cast<std::chrono::seconds>(m_tp);
     auto const time_t = std::chrono::system_clock::to_time_t(tp_seconds);
-    std::tm tm = *std::gmtime(&time_t);
+    std::tm const tm = base::GmTime(time_t);  // thread-safe, unlike std::gmtime()
 
     std::ostringstream ss;
     ss << std::put_time(&tm, "%Y-%m-%dT%H:%M:%S");
@@ -159,7 +179,7 @@ namespace traffic
     //os << std::put_time(&time.m_tm, "%Y-%m-%d %H:%M:%S %z");
     // %FT%T%z
     auto const time_t = std::chrono::system_clock::to_time_t(time.m_tp);
-    std::tm tm = *std::gmtime(&time_t);
+    std::tm const tm = base::GmTime(time_t);  // thread-safe, unlike std::gmtime()
     os << std::put_time(&tm, "%Y-%m-%d %H:%M:%S UTC");
     return os.str();
   }
