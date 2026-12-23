@@ -1,6 +1,7 @@
 project(traffic_tests)
 
 set(SRC
+  coloring_view_tests.cpp
   iso_time_test.cpp
   traffic_info_test.cpp
 )

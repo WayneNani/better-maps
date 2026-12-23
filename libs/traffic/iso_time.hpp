@@ -53,6 +53,11 @@ namespace traffic
     static IsoTime SecondsFromNow(double offset);
 
     /**
+     * @brief Returns the number of seconds from `other` to this time, negative if this time is earlier.
+     */
+    double GetSecondsSince(IsoTime const & other) const;
+
+    /**
      * @brief Whether the instance refers to a point of time in the past.
      *
      * Comparison is against system time.

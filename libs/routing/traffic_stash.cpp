@@ -26,19 +26,15 @@ TrafficStash::TrafficStash(traffic::TrafficCache const & source, shared_ptr<NumM
 
 traffic::SpeedGroup TrafficStash::GetSpeedGroup(Segment const & segment, std::optional<double> weight) const
 {
-  auto res = traffic::SpeedGroup::Unknown;
-  auto itMwm = m_mwmToTraffic.find(segment.GetMwmId());
+  auto const itMwm = m_mwmToTraffic.find(segment.GetMwmId());
   if (itMwm == m_mwmToTraffic.cend())
-    return res;
+    return traffic::SpeedGroup::Unknown;
 
-  auto const & coloring = itMwm->second->m_unconditional;
-  auto const itSeg = coloring.find(traffic::TrafficInfo::RoadSegmentId(
+  auto const & view = itMwm->second.m_view;
+  traffic::TrafficInfo::RoadSegmentId const id(
       segment.GetFeatureId(), base::asserted_cast<uint16_t>(segment.GetSegmentIdx()),
       segment.IsForward() ? traffic::TrafficInfo::RoadSegmentId::kForwardDirection
-                          : traffic::TrafficInfo::RoadSegmentId::kReverseDirection));
-
-  if (itSeg != coloring.cend())
-    res = itSeg->second;
+                          : traffic::TrafficInfo::RoadSegmentId::kReverseDirection);
 
   if (weight)
   {
@@ -67,27 +63,16 @@ traffic::SpeedGroup TrafficStash::GetSpeedGroup(Segment const & segment, std::op
     auto minWeight = weight.value() -3600;
     auto maxWeight = weight.value() + 3600;
 #endif
-    auto minTime = traffic::IsoTime::SecondsFromNow(minWeight);
-    auto maxTime = traffic::IsoTime::SecondsFromNow(maxWeight);
-
-    for (auto const & [condition, conditionalColoring] : itMwm->second->m_conditional)
-      if (condition.IsTrueDuring(minTime, maxTime))
-      {
-        auto const itCondSeg = conditionalColoring.find(traffic::TrafficInfo::RoadSegmentId(
-            segment.GetFeatureId(), base::asserted_cast<uint16_t>(segment.GetSegmentIdx()),
-            segment.IsForward() ? traffic::TrafficInfo::RoadSegmentId::kForwardDirection
-                : traffic::TrafficInfo::RoadSegmentId::kReverseDirection));
-        if (itCondSeg != conditionalColoring.cend())
-          res = traffic::MergeSpeedGroups(res, itCondSeg->second);
-      }
+    return view.GetSpeedGroup(id, minWeight, maxWeight);
   }
 
-  return res;
+  return view.GetUnconditional(id);
 }
 
 void TrafficStash::SetColoring(NumMwmId numMwmId, shared_ptr<traffic::TrafficInfo::Coloring const> coloring)
 {
-  m_mwmToTraffic[numMwmId] = coloring;
+  traffic::ColoringView view(*coloring, m_startTime);
+  m_mwmToTraffic.insert_or_assign(numMwmId, MwmTraffic{std::move(coloring), std::move(view)});
 }
 
 bool TrafficStash::Has(NumMwmId numMwmId) const
@@ -99,6 +84,7 @@ void TrafficStash::CopyTraffic()
 {
   traffic::AllMwmTrafficInfo copy;
   m_source.CopyTraffic(copy);
+  m_startTime = traffic::IsoTime::Now();
   for (auto const & kv : copy)
   {
     auto const numMwmId = m_numMwmIds->GetId(kv.first.GetInfo()->GetLocalFile().GetCountryFile());

@@ -125,6 +125,11 @@ namespace traffic
     : m_tp(tp)
   {}
 
+  double IsoTime::GetSecondsSince(IsoTime const & other) const
+  {
+    return std::chrono::duration<double>(m_tp - other.m_tp).count();
+  }
+
   bool IsoTime::IsPast()
   {
     return m_tp < std::chrono::system_clock::now();

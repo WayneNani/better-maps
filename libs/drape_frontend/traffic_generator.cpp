@@ -9,6 +9,8 @@
 
 #include "shaders/programs.hpp"
 
+#include "traffic/coloring_view.hpp"
+
 #include "drape/attribute_provider.hpp"
 #include "drape/binding_info.hpp"
 #include "drape/graphics_context.hpp"
@@ -133,23 +135,6 @@ void TrafficGenerator::ClearContextDependentResources()
   m_circlesBatcher.reset();
 }
 
-traffic::SpeedGroup TrafficGenerator::GetSpeedGroup(traffic::TrafficInfo::Coloring const & coloring,
-                                                    traffic::TrafficInfo::RoadSegmentId const & seg)
-{
-  auto res = traffic::SpeedGroup::Unknown;
-  auto const coloringIt = coloring.m_unconditional.find(seg);
-  if (coloringIt != coloring.m_unconditional.cend())
-    res = coloringIt->second;
-  for (auto const & [condition, conditionalColoring] : coloring.m_conditional)
-    if (condition.IsTrueAt(traffic::IsoTime::Now()))
-    {
-      auto const conditionalColoringIt = conditionalColoring.find(seg);
-      if (conditionalColoringIt != conditionalColoring.cend())
-        res = traffic::MergeSpeedGroups(res, conditionalColoringIt->second);
-    }
-  return res;
-}
-
 void TrafficGenerator::GenerateSegmentsGeometry(ref_ptr<dp::GraphicsContext> context, MwmSet::MwmId const & mwmId,
                                                 TileKey const & tileKey, TrafficSegmentsGeometryValue const & geometry,
                                                 traffic::TrafficInfo::Coloring const & coloring,
@@ -180,9 +165,10 @@ void TrafficGenerator::GenerateSegmentsGeometry(ref_ptr<dp::GraphicsContext> con
 
   static std::array<float, 3> constexpr kRoadClassDepths = {30.0f, 20.0f, 10.0f};
 
+  traffic::ColoringView const coloringView(coloring, traffic::IsoTime::Now());
   for (auto const & geomPair : geometry)
   {
-    auto const speedGroup = GetSpeedGroup(coloring, geomPair.first);
+    auto const speedGroup = coloringView.GetSpeedGroup(geomPair.first, 0 /* fromSec */, 0 /* toSec */);
     if (speedGroup == traffic::SpeedGroup::Unknown)
       continue;
 

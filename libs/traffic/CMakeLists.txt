@@ -1,6 +1,8 @@
 project(traffic)
 
 set(SRC
+  coloring_view.cpp
+  coloring_view.hpp
   iso_time.cpp
   iso_time.hpp
   speed_groups.cpp
