@@ -167,6 +167,14 @@ Java_app_organicmaps_sdk_util_Config_nativeSetTrafficHttpToken(JNIEnv * env, jcl
   frm()->SetTrafficHttpToken(jni::ToNativeString(env, value));
 }
 
+// better-maps: all of the above at once, i.e. no request goes to the old URL with the new token or vice versa.
+JNIEXPORT void JNICALL
+Java_app_organicmaps_sdk_util_Config_nativeSetTrafficHttpServer(JNIEnv * env, jclass thiz, jboolean enabled,
+                                                                jstring url, jstring token)
+{
+  frm()->SetTrafficHttpServer(enabled, jni::ToNativeString(env, url), jni::ToNativeString(env, token));
+}
+
 JNIEXPORT jstring JNICALL
 Java_app_organicmaps_sdk_util_Config_nativeGetTrafficHttpUrlDefault(JNIEnv * env, jclass thiz)
 {
