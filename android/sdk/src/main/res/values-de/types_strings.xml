@@ -65,9 +65,11 @@
     <string name="type.amenity.exhibition_centre">Messezentrum</string>
     <string name="type.amenity.money_transfer">Geldtransferbüro</string>
     <string name="type.amenity.music_school">Musikschule</string>
+    <string name="type.amenity.music_venue">Musikclub</string>
     <string name="type.amenity.language_school">Sprachschule</string>
     <string name="type.office.diplomatic">Botschaft</string>
     <string name="type.amenity.fast_food">Fast-Food</string>
+    <string name="type.amenity.fast_food.cafeteria">Cafeteria</string>
     <string name="type.amenity.ferry_terminal">Fähranleger</string>
     <string name="type.amenity.fire_station">Feuerwehr</string>
     <string name="type.amenity.fountain">Springbrunnen</string>
@@ -1215,6 +1217,7 @@
     <string name="type.shop.florist">Florist</string>
     <string name="type.shop.funeral_directors">Bestattungsinstitut</string>
     <string name="type.shop.furniture">Möbelhaus</string>
+    <string name="type.shop.games">Spieleladen</string>
     <string name="type.shop.garden_centre">Gartencenter</string>
     <string name="type.shop.gas">Gas-Geschäft</string>
     <string name="type.shop.gift">Geschenkeladen</string>
@@ -1289,6 +1292,7 @@
     <string name="type.shop.perfumery">Parfümerie</string>
     <string name="type.shop.sewing">Nähzubehör</string>
     <string name="type.shop.storage_rental">Lagervermietung</string>
+    <string name="type.shop.swimming_pool">Schwimmbadbedarf</string>
     <string name="type.shop.tobacco">Tabakwarengeschäft</string>
     <string name="type.shop.trade">Baustoffhandel</string>
     <string name="type.shop.watches">Uhrengeschäft</string>
@@ -1537,6 +1541,9 @@
     <string name="type.leisure.sports_centre.sport.pickleball">Sportzentrum</string>
     <string name="type.sport.pickleball">Pickleball</string>
     <string name="type.organic.no">Keine Bio-Produkte</string>
+    <string name="type.second_hand.only">Nur Gebrauchtes</string>
+    <string name="type.second_hand.yes">Auch Gebrauchtes</string>
+    <string name="type.second_hand.no">Kein Gebrauchtes</string>
     <string name="type.amenity.stage">Bühne</string>
     <string name="type.amenity.animal_boarding">Tierpension</string>
     <string name="type.amenity.planetarium">Planetarium</string>

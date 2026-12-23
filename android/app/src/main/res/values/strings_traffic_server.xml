@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- better-maps: access token for the TraFF server (services/traff-server), Settings → Traffic. -->
 <resources>
+  <!-- Top of the traffic settings: what TraFF is and who runs the preset service. -->
+  <string name="traffic_info">TraFF is an open format in which servers and apps exchange traffic reports (congestion, roadworks, closures). The preset address https://api.dev.traffxml.org belongs to the TraFF project, a third party, not to Better Maps. While switched on, the server you entered receives the approximate areas of your map regions and your IP address.</string>
   <string name="traffic_http_token">Access token</string>
   <string name="traffic_http_token_hint">The token of this device from scripts/new-token.sh of your TraFF server. It is sent only to the server address above, only over https:// (http:// only in the local network) and never to the built-in public service. Leave empty to delete the stored token.</string>
   <string name="traffic_http_token_needs_url">Enter the address of your own traffic server first (https://…)</string>
