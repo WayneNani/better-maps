@@ -51,7 +51,7 @@ public class SettingsBackupTest
 
     Phone(@NonNull String name)
     {
-      connections = new SavedConnectionsStore(new File(mFolder.getRoot(), name + ".json"), Runnable::run,
+      connections = new SavedConnectionsStore(new File(mFolder.getRoot(), name + ".json"), Runnable::run, Runnable::run,
                                               () -> t("2026-10-25T16:00:00Z"));
       backup = new SettingsBackup(transit, ev, connections);
     }

@@ -168,7 +168,7 @@ public class SavedConnectionsStoreTest
   {
     final List<SavedConnection> imported = new ArrayList<>();
     final SavedConnectionsStore other =
-        new SavedConnectionsStore(new File(mFolder.getRoot(), "other.json"), Runnable::run, () -> mNow);
+        new SavedConnectionsStore(new File(mFolder.getRoot(), "other.json"), Runnable::run, Runnable::run, () -> mNow);
     for (int i = 0; i < SavedConnectionsStore.MAX_ENTRIES; ++i)
       imported.add(save(other, Fixtures.s5("import" + i, i)));
     // The same connection twice in a file.
