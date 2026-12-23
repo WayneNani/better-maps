@@ -4,6 +4,7 @@ import ru.cian.huawei.publish.DeployType
 import ru.cian.huawei.publish.ReleaseNote
 import ru.cian.huawei.publish.ReleaseNotesExtension
 import java.util.Locale
+import java.util.Properties
 
 buildscript {
     repositories {
@@ -56,6 +57,36 @@ val secureTestPropertiesFileExists = File(securePropertiesTestPath).exists()
 if (secureTestPropertiesFileExists) {
     apply(securePropertiesTestPath)
 }
+
+// better-maps: the key of release builds. The key of the repository (comaps-debug.keystore) is public: anybody could sign
+// an "update" with it, so a release build needs an own key, or it fails. Looked up in this order:
+//   1. -PreleaseSigningFile=<path> or the environment variable BM_RELEASE_SIGNING_FILE,
+//   2. secure.properties.release next to this file (upstream's way),
+//   3. ~/.config/better-maps/release-signing.properties, written by tools/better-maps/new-release-key.sh.
+// 1 and 3 are properties files with storeFile (relative to the file), storePassword, keyAlias and keyPassword.
+// -PallowDebugSigning signs with the public key instead if there is none; only for tests in the emulator.
+val explicitSigningFile = providers.gradleProperty("releaseSigningFile")
+    .orElse(providers.environmentVariable("BM_RELEASE_SIGNING_FILE")).orNull?.takeIf { it.isNotBlank() }
+val configHome = providers.environmentVariable("XDG_CONFIG_HOME").orNull?.takeIf { it.isNotBlank() }
+    ?: "${System.getProperty("user.home")}/.config"
+val defaultSigningFile = File(configHome, "better-maps/release-signing.properties")
+val releaseSigningFile: File? = when {
+    explicitSigningFile != null -> rootProject.file(explicitSigningFile).also {
+        if (!it.isFile)
+            throw GradleException("Release signing file not found: $it")
+    }
+    secureReleasePropertiesFileExists -> null
+    else -> defaultSigningFile.takeIf { it.isFile }
+}
+val releaseSigning: Properties? = releaseSigningFile?.let { file ->
+    val properties = Properties().apply { file.inputStream().use { load(it) } }
+    for (key in listOf("storeFile", "storePassword", "keyAlias", "keyPassword"))
+        if (properties.getProperty(key).isNullOrBlank())
+            throw GradleException("$file: \"$key\" is missing")
+    properties
+}
+val hasOwnReleaseKey = releaseSigning != null || secureReleasePropertiesFileExists
+val allowDebugSigning = !hasOwnReleaseKey && project.hasProperty("allowDebugSigning")
 
 android {
     namespace = "app.organicmaps"
@@ -208,9 +239,13 @@ android {
             }
         }
         create("release") {
-            if (!secureReleasePropertiesFileExists) {
-                println("$securePropertiesReleasePath doesn't exist.")
-            } else {
+            if (releaseSigning != null) {
+                // An absolute storeFile stays as it is.
+                storeFile = releaseSigningFile!!.absoluteFile.parentFile.resolve(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            } else if (secureReleasePropertiesFileExists) {
                 storeFile = project.projectDir.resolve(File(project.ext["secretReleaseStoreFile"] as String))
                 storePassword = project.ext["secretReleaseStorePassword"] as String
                 keyAlias = project.ext["secretReleaseKeyAlias"] as String
@@ -229,15 +264,13 @@ android {
             resValue("string", "app_name", "$appName Debug")
         }
         release {
-            if (taskName.contains("release")) {
-                if (secureReleasePropertiesFileExists) {
-                    println("Using RELEASE signing keys from secure.properties.release")
-                    signingConfig = signingConfigs["release"]
-                } else {
-                    println("NO RELEASE signing keys found")
-                    println("Using DEBUG signing keys")
-                    signingConfig = signingConfigs["debug"]
-                }
+            // Without a key the build stops in the check below.
+            if (hasOwnReleaseKey) {
+                signingConfig = signingConfigs["release"]
+            } else if (allowDebugSigning) {
+                signingConfig = signingConfigs["debug"]
+                // Shown in Settings -> About, so that such an APK is not mistaken for a release.
+                versionNameSuffix = "-debugsigned"
             }
 
             isMinifyEnabled = true
@@ -265,6 +298,15 @@ android {
             matchingFallbacks += "release" // Use dependencies of "release" build type.
             resValue("string", "app_name", "$appName Test")
         }
+    }
+
+    packaging {
+        // Data files of parts of BouncyCastle that the app doesn't use (it needs HPKE for the crowd traffic reports only):
+        // tables of the Picnic signature scheme and messages of the certificate path reviewer, about 1.2 MB in the APK.
+        resources.excludes += listOf(
+            "org/bouncycastle/pqc/crypto/picnic/*.properties",
+            "org/bouncycastle/x509/CertPathReviewerMessages*.properties",
+        )
     }
 
     // We don't compress these extensions in assets/ because our random FileReader can't read zip-compressed files from apk.
@@ -344,6 +386,37 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+}
+
+// better-maps: no release APK or bundle without an own key (see hasOwnReleaseKey above). Checked for the tasks that really
+// run, so that abbreviated task names are covered and unit tests, lint etc. of the release variants still work.
+gradle.taskGraph.whenReady {
+    val packagesRelease = allTasks.any {
+        it.project == project && Regex("(package|sign|validateSigning).*Release(Bundle)?").matches(it.name)
+    }
+    if (packagesRelease && !hasOwnReleaseKey && !allowDebugSigning)
+        throw GradleException(
+            """
+            |No key for signing the release build.
+            |The debug key in the repository is public, so a release signed with it could be replaced by anybody.
+            |
+            |  Create your own key once:   tools/better-maps/new-release-key.sh
+            |  or use an existing one:     -PreleaseSigningFile=<path> or BM_RELEASE_SIGNING_FILE=<path>
+            |                              (default: $defaultSigningFile)
+            |  Only for emulator tests:    -PallowDebugSigning (public key, version name ends in "-debugsigned")
+            |
+            |Details: docs/better-maps/SIGNIERSCHLUESSEL.md
+            """.trimMargin()
+        )
+    if (packagesRelease && releaseSigning != null) {
+        val store = android.signingConfigs["release"].storeFile!!
+        if (!store.isFile)
+            throw GradleException("Keystore not found: $store (storeFile in $releaseSigningFile)")
+        if (store.canonicalFile == project.file(comapsDebugKeystorePath).canonicalFile)
+            throw GradleException("$releaseSigningFile points to the public debug keystore; use an own key")
+        logger.lifecycle("Signing the release with the key from $releaseSigningFile")
+    } else if (packagesRelease && allowDebugSigning)
+        logger.warn("WARNING: signing the release with the PUBLIC debug key (-PallowDebugSigning), only for emulator tests")
 }
 
 androidComponents {

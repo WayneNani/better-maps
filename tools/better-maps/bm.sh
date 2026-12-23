@@ -114,12 +114,23 @@ android_build() {
   with_build_slot ./gradlew --no-daemon --max-workers=4 -Px86_64 -Pnjobs="$NJOBS" assembleFdroidDebug "$@"
 }
 
-# Release-APK (F-Droid-Variante, minifiziert, ohne HWAsan) für echte Geräte (arm64) und den Emulator (x86_64).
-# Ohne secure.properties.release signiert Gradle mit dem Debug-Schlüssel.
-android_release() {
+# Release-APK (F-Droid-Variante, minifiziert, ohne HWAsan). Braucht einen eigenen Schlüssel
+# (tools/better-maps/new-release-key.sh, docs/better-maps/SIGNIERSCHLUESSEL.md); ohne ihn bricht Gradle ab.
+# Nur für Tests im Emulator: -PallowDebugSigning (öffentlicher Debug-Schlüssel, Versionsname endet auf "-debugsigned").
+# Alle weiteren Argumente gehen an Gradle.
+android_release_abis() {
+  local -a abis=()
+  while [[ "${1:-}" != "--" ]]; do abis+=("-P$1"); shift; done
+  shift
   cd "$REPO_ROOT/android"
-  with_build_slot ./gradlew --no-daemon --max-workers=4 -Parm64 -Px86_64 -Pnjobs="$NJOBS" assembleFdroidRelease "$@"
+  with_build_slot ./gradlew --no-daemon --max-workers=4 "${abis[@]}" -Pnjobs="$NJOBS" assembleFdroidRelease "$@"
 }
+# Handy (arm64) und Emulator (x86_64) in einem APK.
+android_release() { android_release_abis arm64 x86_64 -- "$@"; }
+# Nur Handy: ohne x86_64 etwa 7,5 MB kleiner.
+android_release_phone() { android_release_abis arm64 -- "$@"; }
+# Dieselbe Konfiguration (R8, Ressourcen, Schlüssel) nur für den Emulator: Rauchtest vor dem Handy-APK.
+android_release_emulator() { android_release_abis x86_64 -- "$@"; }
 
 android_unit() {
   cd "$REPO_ROOT/android"
@@ -214,6 +225,8 @@ cmd="${1:-help}"; shift || true
 case "$cmd" in
   android-build)   android_build "$@" ;;
   android-release) android_release "$@" ;;
+  android-release-phone)    android_release_phone "$@" ;;
+  android-release-emulator) android_release_emulator "$@" ;;
   android-unit)    android_unit "$@" ;;
   android-run)     with_emulator android_install_run ;;
   android-connected) with_emulator android_connected "$@" ;;
@@ -227,7 +240,10 @@ case "$cmd" in
   *) cat <<EOF
 Befehle:
   android-build [gradle-args]   Debug-APK (F-Droid, x86_64) bauen
-  android-release [gradle-args] Release-APK (F-Droid, arm64 + x86_64) für echte Geräte
+  android-release [gradle-args] Release-APK (F-Droid, arm64 + x86_64); braucht einen eigenen Schlüssel
+                                (new-release-key.sh) oder -PallowDebugSigning (nur für Emulator-Tests)
+  android-release-phone [args]  dasselbe nur für Handys (arm64, etwa 7,5 MB kleiner)
+  android-release-emulator [args] dasselbe nur für den Emulator (x86_64), zum Testen vor dem Handy-APK
   android-unit  [gradle-args]   JVM-Unit-Tests der App
   android-run                   APK im Emulator installieren und starten (exklusiv)
   android-connected [args]      Instrumentierte Tests im Emulator (exklusiv)
