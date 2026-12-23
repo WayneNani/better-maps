@@ -26,6 +26,8 @@ public final class OnlineTransitRouter implements RoutingController.ExternalRout
   private final TransitServices mServices;
   @Nullable
   private ConsentPrompter mPrompter;
+  // The user was asked and has not answered yet.
+  private boolean mAsking;
   // Shown instead of a search by the next build().
   @Nullable
   private SavedConnection mPendingSaved;
@@ -40,6 +42,9 @@ public final class OnlineTransitRouter implements RoutingController.ExternalRout
   public void setConsentPrompter(@Nullable ConsentPrompter prompter)
   {
     mPrompter = prompter;
+    // The question went away with the screen, e.g. when the device was turned: ask again.
+    if (prompter != null && mAsking)
+      askForConsent(prompter);
   }
 
   /**
@@ -104,7 +109,14 @@ public final class OnlineTransitRouter implements RoutingController.ExternalRout
       RoutingController.get().buildWithBuiltInRouter();
       return;
     }
-    mPrompter.askForConsent(() -> {
+    askForConsent(mPrompter);
+  }
+
+  private void askForConsent(@NonNull ConsentPrompter prompter)
+  {
+    mAsking = true;
+    prompter.askForConsent(() -> {
+      mAsking = false;
       final RoutingController controller = RoutingController.get();
       // The user may have closed the planner meanwhile.
       if (!controller.isExternalRoute() || !controller.isBuilding())
@@ -113,13 +125,17 @@ public final class OnlineTransitRouter implements RoutingController.ExternalRout
       final MapObject e = controller.getEndPoint();
       if (s != null && e != null)
         search(s, e);
-    }, () -> RoutingController.get().buildWithBuiltInRouter());
+    }, () -> {
+      mAsking = false;
+      RoutingController.get().buildWithBuiltInRouter();
+    });
   }
 
   @MainThread
   @Override
   public void cancel()
   {
+    mAsking = false;
     final TransitConnectionsPresenter presenter = mServices.getConnectionsPresenter();
     presenter.setListener(null);
     presenter.clear();

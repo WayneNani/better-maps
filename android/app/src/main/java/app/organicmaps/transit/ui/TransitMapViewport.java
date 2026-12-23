@@ -21,7 +21,8 @@ public final class TransitMapViewport
   private TransitMapViewport() {}
 
   /**
-   * Restricts the map to the area between the route planner's toolbar and the top of {@code sheet}.
+   * Restricts the map to the area between the route planner's toolbar and the top of {@code sheet}, or beside a sheet
+   * that takes only a part of the width (landscape).
    *
    * @return false if there is no map (e.g. in tests) or the area is too small.
    */
@@ -34,7 +35,10 @@ public final class TransitMapViewport
     map.getLocationOnScreen(mapLocation);
     final int[] location = new int[2];
     sheet.getLocationOnScreen(location);
-    final int bottom = location[1] - mapLocation[1];
+    final int right = location[0] + sheet.getWidth() - mapLocation[0];
+    final boolean beside = right < map.getWidth() * 3 / 4;
+    final int left = beside ? right : 0;
+    final int bottom = beside ? map.getHeight() : location[1] - mapLocation[1];
     int top = 0;
     final View toolbar = activity.findViewById(R.id.routing_plan_frame);
     if (toolbar != null && toolbar.isShown())
@@ -45,7 +49,7 @@ public final class TransitMapViewport
     final float density = activity.getResources().getDisplayMetrics().density;
     if (bottom - top < MIN_HEIGHT_DP * density)
       return false;
-    Framework.nativeSetVisibleRect(0, top, map.getWidth(), Math.min(bottom, map.getHeight()));
+    Framework.nativeSetVisibleRect(left, top, map.getWidth(), Math.min(bottom, map.getHeight()));
     return true;
   }
 

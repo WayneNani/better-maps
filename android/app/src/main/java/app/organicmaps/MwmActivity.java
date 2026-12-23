@@ -204,6 +204,9 @@ public class MwmActivity extends BaseMwmFragmentActivity
   private NavigationController mNavigationController;
 
   private MainMenu mMainMenu;
+  private boolean mBottomWidgetsAside;
+  @Nullable
+  private Dialog mTransitConsentDialog;
 
   private PanelAnimator mPanelAnimator;
   @Nullable
@@ -1340,6 +1343,12 @@ public class MwmActivity extends BaseMwmFragmentActivity
   protected void onSafeDestroy()
   {
     super.onSafeDestroy();
+    if (mTransitConsentDialog != null && mTransitConsentDialog.isShowing())
+    {
+      // Closed with the screen, not by the user.
+      mTransitConsentDialog.setOnDismissListener(null);
+      mTransitConsentDialog.dismiss();
+    }
     mLocationPermissionRequest.unregister();
     mLocationPermissionRequest = null;
     mLocationResolutionRequest.unregister();
@@ -1501,7 +1510,10 @@ public class MwmActivity extends BaseMwmFragmentActivity
       onDeclined.run();
       return;
     }
-    TransitConsentDialog.show(this, granted -> {
+    // Asked again after a rotation, but not when the dialog is still there (back from another app).
+    if (mTransitConsentDialog != null && mTransitConsentDialog.isShowing())
+      return;
+    mTransitConsentDialog = TransitConsentDialog.show(this, granted -> {
       if (granted)
         onGranted.run();
       else
@@ -1687,7 +1699,19 @@ public class MwmActivity extends BaseMwmFragmentActivity
     if (bottomButtonHeight != null)
       offsetY = Math.max(offsetY, bottomButtonHeight.intValue() + mNavBarHeight);
     if (mMainMenu != null)
-      offsetY = Math.max(offsetY, mMainMenu.getMenuHeight());
+    {
+      // better-maps: a menu beside the map moves the scale and the copyright to the side instead of up.
+      final int sideWidth = mMainMenu.getSideWidth();
+      if (sideWidth > 0)
+        offsetX = sideWidth;
+      else
+      {
+        offsetY = Math.max(offsetY, mMainMenu.getMenuHeight());
+        if (mBottomWidgetsAside && offsetX < 0 && mCurrentWindowInsets != null)
+          offsetX = mCurrentWindowInsets.getInsets(WindowInsetsCompat.Type.systemBars()).left;
+      }
+      mBottomWidgetsAside = sideWidth > 0;
+    }
     // The scale and the copyright stay above the card with the next saved connection.
     final View savedCard = findViewById(R.id.transit_saved_card);
     if (mSavedConnectionCard != null && mSavedConnectionCard.isShown() && savedCard.getHeight() > 0)
