@@ -599,6 +599,68 @@ UNIT_TEST(RasterTiles_LoaderFetchesCachesAndReportsFailures)
   }
 }
 
+// Answers with status 200 which are not a tile, e.g. the login page of a proxy, must not stay in the caches.
+UNIT_TEST(RasterTiles_LoaderDoesNotCacheUndecodableAnswers)
+{
+  TempDir dir;
+  RasterLayerParams params;
+  params.m_enabled = true;
+  params.m_url = "http://server";
+  params.m_token = "secret-token-0123456789";
+  params.m_cacheDir = dir.Str();
+
+  std::atomic<int> fetches = 0;
+  std::atomic<bool> broken = true;
+  std::string const png = MakePng(256, 42);
+  auto fetcher = [&](std::string const &, std::string const &)
+  {
+    ++fetches;
+    return RasterTileLoader::FetchResult{200, broken ? "<html>Please log in</html>" : png};
+  };
+  auto const file = dir.Path() / CacheDirName("http://server") / "14_1_2.jpg";
+
+  {
+    Collector collector;
+    RasterTileLoader loader(params, [&](RasterTileImage && img) { collector.Add(std::move(img)); }, fetcher, 1);
+    loader.SetWanted({{14, 1, 2}});
+    TEST(collector.WaitFor(1), ());
+    TEST(collector.Images()[0].m_failed, ());
+    TEST(!fs::exists(file), ());
+
+    broken = false;
+    loader.SetWanted({{14, 1, 2}});
+    TEST(collector.WaitFor(2), ());
+    TEST(!collector.Images()[1].m_failed, ());
+    TEST_EQUAL(fetches.load(), 2, ());
+    TEST(fs::exists(file), ());
+  }
+
+  // Such files from older versions of the app, or damaged ones, are replaced.
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << "<html>Please log in</html>";
+  {
+    Collector collector;
+    RasterTileLoader loader(params, [&](RasterTileImage && img) { collector.Add(std::move(img)); }, fetcher, 1);
+    loader.SetWanted({{14, 1, 2}});
+    TEST(collector.WaitFor(1), ());
+    TEST(!collector.Images()[0].m_failed, ());
+    TEST_EQUAL(fetches.load(), 3, ());
+    TEST_EQUAL(fs::file_size(file), png.size(), ());
+  }
+
+  // The same without a connection: the tile fails, and the useless file is gone.
+  std::ofstream(file, std::ios::binary | std::ios::trunc) << "<html>Please log in</html>";
+  {
+    Collector collector;
+    RasterTileLoader loader(params, [&](RasterTileImage && img) { collector.Add(std::move(img)); },
+                            [](std::string const &, std::string const &) { return RasterTileLoader::FetchResult{}; },
+                            1);
+    loader.SetWanted({{14, 1, 2}});
+    TEST(collector.WaitFor(1), ());
+    TEST(collector.Images()[0].m_failed, ());
+    TEST(!fs::exists(file), ());
+  }
+}
+
 UNIT_TEST(RasterTiles_LoaderParallelDownloads)
 {
   RasterLayerParams params;

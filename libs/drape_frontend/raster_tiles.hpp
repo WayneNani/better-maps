@@ -121,6 +121,7 @@ public:
 
   bool Get(RasterTileKey const & key, std::string & data);
   bool Put(RasterTileKey const & key, std::string const & data);
+  void Remove(RasterTileKey const & key);
 
   uint64_t GetBytes();
   size_t GetCount();

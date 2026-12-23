@@ -22,6 +22,11 @@ namespace df::indoor
 int constexpr kMinDrawZoom = 16;
 int constexpr kMinListZoom = 15;
 
+// Polygons with more points (all rings together) are dropped. OpenStreetMap ways have at most 2000, i.e. this is broken
+// data. The outline has to fit into one vertex and index buffer (65000 each, 2 indices per point; the batcher CHECKs
+// this), and the triangulation takes quadratic time.
+size_t constexpr kMaxPolygonPoints = 16000;
+
 enum class GeomType : uint8_t
 {
   Area,

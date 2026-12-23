@@ -226,6 +226,14 @@ bool ReadGeometry(FeatureDto const & dto, Feature & f)
       }
       if (rings.empty())
         continue;
+      size_t points = 0;
+      for (auto const & ring : rings)
+        points += ring.size();
+      if (points > kMaxPolygonPoints)
+      {
+        LOG(LWARNING, ("Indoor: dropped a polygon with", points, "points"));
+        continue;
+      }
       for (auto const & p : rings.front())
         f.m_rect.Add(p);
       f.m_polygons.push_back(std::move(rings));

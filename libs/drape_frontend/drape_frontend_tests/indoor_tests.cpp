@@ -6,6 +6,8 @@
 
 #include "geometry/mercator.hpp"
 
+#include "base/math.hpp"
+
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -258,6 +260,48 @@ UNIT_TEST(Indoor_ParseVenue)
 
   TEST(!ParseVenue(R"({"id": "../x", "bbox": [0,0,1,1], "levels": [{"level": 0}], "features": []})", venue), ());
   TEST(!ParseVenue("[]", venue), ());
+}
+
+// The renderer uploads the outline of a polygon in one piece, which has to fit into a buffer.
+UNIT_TEST(Indoor_HugePolygonsAreDropped)
+{
+  auto const makeCircle = [](size_t points, double radius)
+  {
+    std::vector<std::pair<double, double>> ring;
+    ring.reserve(points);
+    for (size_t i = 0; i < points; ++i)
+    {
+      double const a = 2 * math::pi * i / points;
+      ring.emplace_back(50 + radius * std::sin(a), 8 + radius * std::cos(a));
+    }
+    return Encode(ring);
+  };
+  auto const featuresWith = [](std::vector<std::string> const & rings)
+  {
+    std::string json;
+    for (auto const & ring : rings)
+    {
+      json += json.empty() ? "\"" : ",\"";
+      for (char const c : ring)
+      {
+        if (c == '\\')
+          json += '\\';
+        json += c;
+      }
+      json += '"';
+    }
+    Venue venue;
+    TEST(ParseVenue(R"({"id": "w9", "bbox": [7, 49, 9, 51], "levels": [{"level": 0}], "features": [)"
+                    R"({"id": "w1", "t": "a", "k": "room", "lv": [0], "g": [[)" +
+                        json + R"(]]}, {"id": "n1", "t": "p", "k": "poi", "lv": [0], "g": "??"}]})",
+                    venue),
+         ());
+    return venue.m_features.size();
+  };
+
+  TEST_EQUAL(featuresWith({makeCircle(kMaxPolygonPoints, 0.5)}), 2, ());
+  TEST_EQUAL(featuresWith({makeCircle(kMaxPolygonPoints + 1, 0.5)}), 1, ("only the point is left"));
+  TEST_EQUAL(featuresWith({makeCircle(kMaxPolygonPoints, 0.5), makeCircle(100, 0.1)}), 1, ("holes count as well"));
 }
 
 UNIT_TEST(Indoor_LabelPointAndHitTest)

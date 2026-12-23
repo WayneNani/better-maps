@@ -101,29 +101,33 @@ void RasterTileLoader::Work(std::shared_ptr<State> state)
     RasterTileImage image;
     image.m_key = key;
     std::string data;
-    bool found = state->m_memory.Get(key, data);
-    if (!found && state->m_disk && state->m_disk->Get(key, data))
+    // Only what can be decoded gets into the caches. Files which cannot (damaged, or written by an older version from
+    // e.g. the login page of a proxy) are dropped and downloaded again.
+    bool loaded = state->m_memory.Get(key, data) && Decode(data, image);
+    if (!loaded && state->m_disk && state->m_disk->Get(key, data))
     {
-      found = true;
-      state->m_memory.Put(key, data);
-    }
-    if (!found)
-    {
-      auto result = state->m_fetcher(BuildTileUrl(state->m_url, key), state->m_token);
-      if (result.m_httpCode == 200 && !result.m_data.empty())
-      {
-        data = std::move(result.m_data);
-        found = true;
+      loaded = Decode(data, image);
+      if (loaded)
         state->m_memory.Put(key, data);
-        if (state->m_disk)
-          state->m_disk->Put(key, data);
-      }
       else
+        state->m_disk->Remove(key);
+    }
+    if (!loaded)
+    {
+      auto const result = state->m_fetcher(BuildTileUrl(state->m_url, key), state->m_token);
+      if (result.m_httpCode != 200)
       {
         image.m_httpCode = result.m_httpCode;
       }
+      else if (Decode(result.m_data, image))
+      {
+        loaded = true;
+        state->m_memory.Put(key, result.m_data);
+        if (state->m_disk)
+          state->m_disk->Put(key, result.m_data);
+      }
     }
-    image.m_failed = !found || !Decode(data, image);
+    image.m_failed = !loaded;
 
     {
       std::lock_guard lock(state->m_mutex);

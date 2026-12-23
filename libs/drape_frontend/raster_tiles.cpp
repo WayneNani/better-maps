@@ -404,6 +404,14 @@ void DiskTileCache::EvictLocked()
     RemoveLocked(std::prev(m_lru.end()), true /* deleteFile */);
 }
 
+void DiskTileCache::Remove(RasterTileKey const & key)
+{
+  std::lock_guard lock(m_mutex);
+  InitLocked();
+  if (auto const it = m_index.find(key); it != m_index.end())
+    RemoveLocked(it->second, true /* deleteFile */);
+}
+
 void DiskTileCache::RemoveLocked(List::iterator it, bool deleteFile)
 {
   if (deleteFile)
